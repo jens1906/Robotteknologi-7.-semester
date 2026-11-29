@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <unordered_map>
 #include <vector>
 
 #include "lidar_obstacles/types.hpp"
@@ -15,23 +16,22 @@ namespace lidar_obstacles
 // ===== Fusion ======================================================================================================
 // Camera people + lidar clusters -> one leader and one obstacle list. No ROS.
 //
-// Inputs are already in the base_link of the cloud's time (the node shifts the camera message there with
+// Inputs are in the base_link of the camera image's time (the node moves the held lidar clusters there with
 // odometry). Steps:
 //  1. Match: the camera's people (the leader while VISIBLE, then each camera obstacle) are matched to
 //     clusters by the distance from the camera's closest point to the cluster's nearest lidar point,
 //     gated by max(matchGate, matchSigmas * position_uncertainty). Greedy, lowest cost first, one cluster
 //     per person. The leader's cluster of the last frame gets stickyBonus off its cost.
-//  2. Enrich a matched person with the lidar: closest point = the cluster's nearest lidar point,
+//  2. Enrich a matched camera obstacle with the lidar: closest point = the cluster's nearest lidar point,
 //     position_uncertainty = lidar range std (a + b * range, at least minimumPositionUncertainty),
 //     line_of_sight_point = the cluster point nearest the line camera -> leader, velocity = inverse
 //     variance blend of the camera's and the cluster track's (camera only when the track's is unknown).
+//     The leader is never enriched: it stays as perception reported it, its cluster is only marked as the
+//     leader's (not an obstacle).
 //  3. Deduplicate: a matched cluster is not reported again. Every other cluster becomes a lidar-only
-//     obstacle (static objects, walls, people the camera does not see).
-//  4. Leader: last_known_point is kept in odom by this class (the enriched point), so it stays on the floor
-//     while the robot moves. While LOST and the leader's last cluster is still tracked (same track id, at
-//     most leaderHoldTime after the last camera match) and no camera person took it, that cluster is the
-//     leader's: it is left out of the obstacles and moves last_known_point. The status stays LOST:
-//     identity comes from the camera only.
+//     obstacle (static objects, walls, people the camera does not see). A cluster whose track was matched to a
+//     camera person or the leader keeps is_person (e.g. out of the camera's view) while it moves, or for
+//     personMemoryTime after its last match.
 // Camera people without a cluster (out of lidar range, hidden) pass through unchanged.
 
 // Leader status, as follow_anywhere_interfaces/PerceptionLeader
@@ -43,7 +43,7 @@ constexpr int LEADER_LOST = 2;
 constexpr int OWNER_NONE = -1;     // lidar-only obstacle
 constexpr int OWNER_LEADER = -2;   // the leader (matched or held)
 
-// The leader, without ROS: the same fields as a PerceptionLeader message, in base_link of the cloud's time.
+// The leader, without ROS: the same fields as a PerceptionLeader message, in base_link of the image's time.
 // The node converts the camera's message into this, and the fused result back into a message.
 struct LeaderData
 {
@@ -80,13 +80,13 @@ struct FusionParams
   double matchGate = 0.5;
   double matchSigmas = 3.0;
   double stickyBonus = 0.2;
-  double leaderHoldTime = 1.0;
+  double personMemoryTime = 3.0;
   std::array<double, 2> lidarRangeStd{0.02, 0.005};
   double minimumPositionUncertainty = 0.05;
   Point2 cameraPosition{0.30, 0.0};   // base_link; start of the line of sight
 };
 
-// What the camera reported (already moved to the cloud's time by the node).
+// What the camera reported (base_link of the image's time).
 struct FusionInput
 {
   bool hasCamera = false;   // false: lidar only (no camera message, or too old)
@@ -102,8 +102,8 @@ struct FusionOutput
   std::vector<int> clusterOwner;   // per cluster: OWNER_NONE, OWNER_LEADER, or the camera obstacle index
 };
 
-// Runs the fusion once per cloud. It is a class (not a plain function) because it remembers a few things about
-// the leader between clouds: its cluster's track id and its last known point in odom.
+// Runs the fusion once per camera frame. It is a class (not a plain function) because it remembers between frames
+// the leader's cluster track id and the track ids that were people.
 class Fusion
 {
 public:
@@ -111,8 +111,7 @@ public:
   : params(fusionParams) {}
 
   // Steps 1-4 from the top of this file, for one cloud.
-  FusionOutput Fuse(const FusionInput & input, const std::vector<Cluster> & clusters, const Pose2 & robot,
-    double cloudSeconds);
+  FusionOutput Fuse(const FusionInput & input, const std::vector<Cluster> & clusters, double imageSeconds);
 
   // Forget the leader memory.
   void Reset();
@@ -124,10 +123,7 @@ public:
 private:
   FusionParams params;
   int leaderTrackId = -1;               // track id of the leader's cluster (-1 = none)
-  double leaderMatchSeconds = 0.0;      // time the camera leader was last matched to that cluster
-  bool hasLeaderPoint = false;          // leaderPointOdom holds a value
-  Point2 leaderPointOdom;               // the leader's last known point, kept in odom
-  double leaderPointSigma = NOT_A_NUMBER;
+  std::unordered_map<int, double> personMatchSeconds;   // track id -> time it was last matched to a camera person
 };
 
 // Inverse variance blend of two velocity estimates; secondVelocity is ignored when its sigma is not finite.
