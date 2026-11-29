@@ -61,12 +61,12 @@ perception_node:
     # --- camera mounting: base_link -> camera_link (m, rad, roll/pitch/yaw as static_transform_publisher; negative pitch
     # --- = tilted up). Written by `ros2 run perception calibrate_camera`; perception.launch.py publishes it as a static
     # --- TF (read by the launch file and calibrate_camera, not by the node) ---------------------
-    cameraX: 0.355                           # GUESS: 350-360 mm ahead of the power button (~ base_link centre), not calibrated yet
-    cameraY: 0.0
-    cameraZ: 0.135                           # GUESS: 70-80 mm above the power button, the trunk top is ~0.06 m above base_link
-    cameraRoll: 0.0
-    cameraPitch: -0.524                      # GUESS: tilted ~30 deg up
-    cameraYaw: 0.0
+    cameraX: 0.355                           # GUESS (checked by eye 2026-11-29): 350-360 mm ahead of the power button (~ base_link centre); the bags cannot measure x
+    cameraY: 0.0475                          # MEASURED (2026-11-29): camera centred on the Go2, camera_link (left imager) is 47.5 mm left of the housing centre
+    cameraZ: 0.135                           # GUESS (checked by eye 2026-11-29): 70-80 mm above the power button; the bags cannot measure z
+    cameraRoll: -0.0454                      # MEASURED (2026-11-29): -2.6 deg, left side lower seen from behind; vertical edges in 10 bags of 2026-11-20, +-0.4 deg
+    cameraPitch: -0.490                      # MEASURED (2026-11-29): tilted 28.1 deg up; vertical edges in 10 bags of 2026-11-20 + Go2 IMU pitch, +-0.6 deg
+    cameraYaw: 0.0454                        # MEASURED (2026-11-29): +2.6 deg (turned left); lidar walls vs depth in 31 windows of 2026-11-20, IQR 1.8-3.5 deg
 
     # --- 3D position ----------------------------------------------------------------------------
     depthMin: 0.3                            # m, depth outside this range is not used
