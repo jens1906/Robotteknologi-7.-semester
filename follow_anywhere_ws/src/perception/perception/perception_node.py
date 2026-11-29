@@ -93,6 +93,10 @@ REQUESTED_DEVICE = 'auto'
 REID_MODEL_FILE = 'osnet_ain_msmt17_backbone.onnx'
 REID_THREADS = 2
 LEADER_FILE = '~/.ros/follow_anywhere/perception_leader.npz'
+MAXIMUM_FRAME_AGE = 0.5
+
+# Frame check
+TIME_JUMP_BACK_SECONDS = 1.0
 
 # Image and calibration
 COLOR_IMAGE_ENCODING = 'bgr8'
@@ -120,6 +124,7 @@ class PerceptionNode(Node):
         self.declare_parameter('reidModelFile', REID_MODEL_FILE)
         self.declare_parameter('reidThreads', REID_THREADS)
         self.declare_parameter('leaderFile', LEADER_FILE)
+        self.declare_parameter('maximumFrameAge', MAXIMUM_FRAME_AGE)
         allSettingDefaults = {**LEADER_SETTING_DEFAULTS, **REID_SETTING_DEFAULTS, **COORDINATE_SETTING_DEFAULTS,
                               **OBSTACLE_SETTING_DEFAULTS, **VELOCITY_SETTING_DEFAULTS}
         for settingName, defaultValue in allSettingDefaults.items():
@@ -132,6 +137,7 @@ class PerceptionNode(Node):
         self.reidModelFile = self.get_parameter('reidModelFile').value
         self.reidThreads = self.get_parameter('reidThreads').value
         self.leaderFilePath = os.path.expanduser(self.get_parameter('leaderFile').value)
+        self.maximumFrameAge = self.get_parameter('maximumFrameAge').value
         leaderSettings = {settingName: self.get_parameter(settingName).value for settingName in LEADER_SETTING_DEFAULTS}
         reidSettings = {settingName: self.get_parameter(settingName).value for settingName in REID_SETTING_DEFAULTS}
         reidSettings['keypointConfidence'] = leaderSettings['keypointConfidence']
@@ -159,6 +165,7 @@ class PerceptionNode(Node):
         self.lastKnownLeaderPoint = None
         self.leaderRadius = None
         self.imageAgeMs = math.nan
+        self.lastFrameSeconds = None
         self.robotPose = MakeStillRobotPose()
         self.lastOdometrySeconds = None
         self.odometrySilent = False
@@ -206,7 +213,10 @@ class PerceptionNode(Node):
     def HandleColorImage(self, colorImageMessage):
         frameStartSeconds = time.perf_counter()
         imageSeconds = ConvertStampToSeconds(colorImageMessage.header.stamp)
-        self.imageAgeMs = (self.get_clock().now().nanoseconds * 1e-9 - imageSeconds) * 1000.0
+        nowSeconds = self.get_clock().now().nanoseconds * 1e-9
+        if not self.IsFrameUsable(imageSeconds, nowSeconds):
+            return
+        self.imageAgeMs = (nowSeconds - imageSeconds) * 1000.0
         try:
             imageBgr = self.imageBridge.imgmsg_to_cv2(colorImageMessage, COLOR_IMAGE_ENCODING)
             detectionStartSeconds = time.perf_counter()
@@ -298,6 +308,19 @@ class PerceptionNode(Node):
         response.success = True
         response.message = 'leader cleared'
         return response
+
+    def IsFrameUsable(self, imageSeconds, nowSeconds):
+        if self.lastFrameSeconds is not None and imageSeconds < self.lastFrameSeconds - TIME_JUMP_BACK_SECONDS:
+            self.PublishDebugMessage('FrameCheck', 'time jumped back, frames accepted again')
+            self.lastFrameSeconds = None
+        if nowSeconds - imageSeconds > self.maximumFrameAge:
+            self.PublishDebugMessage('FrameCheck', f'frame older than {self.maximumFrameAge} s, skipped')
+            return False
+        if self.lastFrameSeconds is not None and imageSeconds <= self.lastFrameSeconds:
+            self.PublishDebugMessage('FrameCheck', 'frame not newer than the last one, skipped')
+            return False
+        self.lastFrameSeconds = imageSeconds
+        return True
 
     def UpdateLeader(self, detectedPeople, imageBgr, depthMeters, peoplePositions, gateDistances, imageSeconds):
         self.reidSecondsInFrame = 0.0

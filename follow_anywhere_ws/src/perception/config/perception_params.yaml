@@ -9,6 +9,7 @@ perception_node:
     detectorModelFile: yolo26n-pose.engine   # in resource/models/; TensorRT FP16, made on the Orin by scripts/fetch_models.py --engine (MEASURED: detector 58 -> 28 ms, 12 -> 20 Hz). Without the engine (a PC): yolo26n-pose.pt
     detectorImageSize: 640                   # the camera's own resolution; 960 was ~2x slower on CPU
     minimumBoxSizePixels: 24                 # px, smaller detections are ignored
+    maximumFrameAge: 0.5                     # CHOSEN: s, an older colour frame (or one not newer than the last) is skipped. MEASURED image age: live 44 ms (Orin), bag replay p95 259 ms (laptop CPU)
     trackerConfigFile: botsort.yaml          # in this package's config/
     requestedDevice: auto                    # auto / cuda / cpu, for the detector and OSNet; auto warns loudly when it falls back to CPU
 
