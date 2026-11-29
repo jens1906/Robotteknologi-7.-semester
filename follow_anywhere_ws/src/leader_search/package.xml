@@ -3,7 +3,7 @@
 <package format="3">
   <name>leader_search</name>
   <version>0.1.0</version>
-  <description>Lost-leader search: fixed-size Bayes filter on a directed grid, outputs a search path for the MPC (docs/leader_search_spec.md)</description>
+  <description>Lost-leader search: fixed-size Bayes filter on a directed grid and a coverage-optimised search path (camera headings included) for the MPC (docs/leader_search_spec.md)</description>
   <maintainer email="marrinusw@gmail.com">marrinus</maintainer>
   <license>BSD-3-Clause</license>
 

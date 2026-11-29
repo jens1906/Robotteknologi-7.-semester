@@ -4,8 +4,8 @@
 //      without a match ("looked here, not there"). /perception/scan (LaserScan, base_link).
 //      /utlidar/robot_odom (Odometry).
 // Out: /search/path (nav_msgs/Path, odom), /search/mode (UInt8), /search/target (PointStamped,
-//      odom: the predicted leader, for the MPC's line-of-sight rows), debug /search/belief and
-//      /search/markers.
+//      odom: where the search plan expects to see the leader, for the MPC's line-of-sight rows),
+//      debug /search/belief and /search/markers (plan candidates, look directions, FOV).
 #include <ament_index_cpp/get_package_share_path.hpp>
 #include <array>
 #include <chrono>
@@ -99,7 +99,10 @@ class LeaderSearchNode : public rclcpp::Node {
         leader_topic, 10, [this](PerceptionLeader::ConstSharedPtr m) { on_leader(*m); });
     scan_sub_ = create_subscription<LaserScan>(scan_topic, rclcpp::SensorDataQoS(),
                                                [this](LaserScan::ConstSharedPtr m) { on_scan(*m); });
-    timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / p.rate_hz), [this] { tick(); });
+    // ROS clock (sim time under use_sim_time): the filter's dt must be the world's time, not the
+    // wall clock, or the belief runs ahead of the leader whenever the sim runs slower than real time.
+    timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(1.0 / p.rate_hz),
+                                  [this] { tick(); });
     RCLCPP_INFO(get_logger(), "leader_search: %dx%d cells of %.2f m at %.0f Hz, %zu KB, params %s",
                 filter_.window_cells(), filter_.window_cells(), filter_.resolution(), p.rate_hz,
                 filter_.arena_bytes() / 1024, file.c_str());
@@ -119,6 +122,8 @@ class LeaderSearchNode : public rclcpp::Node {
     const size_t n = std::min(m.ranges.size(), ranges_.capacity());
     ranges_.assign(m.ranges.begin(), m.ranges.begin() + n);
     scan_ = ScanView{nullptr, int32_t(n), m.angle_min, m.angle_increment, m.range_min, m.range_max, {}};
+    if (++scan_seq_ == 0) scan_seq_ = 1;  // 0 means unknown to the core
+    scan_.seq = scan_seq_;
     scan_robot_ = robot_;  // robot pose when the scan arrived (scan is in base_link)
     have_scan_ = true;
   }
@@ -129,9 +134,9 @@ class LeaderSearchNode : public rclcpp::Node {
     o.robot = robot_;
     o.matched = m.status == PerceptionLeader::VISIBLE;
     if (!o.matched) o.lost_duration = m.lost_duration;
-    const auto now = std::chrono::steady_clock::now();
+    const rclcpp::Time now = this->now();
     if (last_frame_) {
-      const float gap = std::chrono::duration<float>(now - *last_frame_).count();
+      const float gap = static_cast<float>((now - *last_frame_).seconds());
       max_frame_gap_ = std::max(max_frame_gap_, gap);
     }
     last_frame_ = now;
@@ -155,13 +160,26 @@ class LeaderSearchNode : public rclcpp::Node {
   }
 
   void tick() {
-    const auto now = std::chrono::steady_clock::now();
-    const float dt = last_tick_ ? std::min(0.5f, std::chrono::duration<float>(now - *last_tick_).count())
-                                : float(1.0 / filter_.params().rate_hz);
+    const rclcpp::Time now = this->now();
+    float dt = static_cast<float>(1.0 / filter_.params().rate_hz);
+    if (last_tick_) {
+      const double since = (now - *last_tick_).seconds();
+      if (since < 0.0) {  // the clock went back (sim restarted): start over
+        RCLCPP_WARN(get_logger(), "time went back %.2f s: resetting the search", -since);
+        filter_.reset();
+        n_obs_ = 0;
+        last_frame_.reset();
+        rate_since_.reset();
+        last_tick_ = now;
+        return;
+      }
+      if (since == 0.0) return;  // sim paused
+      dt = static_cast<float>(std::min(0.5, since));
+    }
     last_tick_ = now;
     if (!have_odom_) return;
     // Latest scan (taken at scan_robot_), placed relative to the current pose. It is passed every
-    // tick, so the search always starts with walls even without a new scan in that tick.
+    // tick; its seq keeps the occupancy from counting the same scan twice.
     ScanView* scan = nullptr;
     if (have_scan_) {
       scan_.ranges = ranges_.data();
@@ -180,7 +198,7 @@ class LeaderSearchNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "mode %d -> %d", int(last_mode_), int(out.mode));
     // Perception rate, every 5 s: the search can only be as good as the camera frames it gets.
     if (!rate_since_) rate_since_ = now;
-    const float window = std::chrono::duration<float>(now - *rate_since_).count();
+    const float window = static_cast<float>((now - *rate_since_).seconds());
     if (window >= 5.0f) {
       RCLCPP_INFO(get_logger(), "perception: %.1f frames/s, longest gap %.2f s", frames_ / window,
                   max_frame_gap_);
@@ -235,6 +253,7 @@ class LeaderSearchNode : public rclcpp::Node {
 
   void publish_markers(const SearchOutput& out, const rclcpp::Time& stamp) {
     MarkerArray arr;
+    arr.markers.emplace_back().action = Marker::DELETEALL;  // candidate count changes per tick
     auto make = [&](int id, int type) -> Marker& {
       Marker& m = arr.markers.emplace_back();
       m.header.stamp = stamp;
@@ -266,6 +285,31 @@ class LeaderSearchNode : public rclcpp::Node {
       fov.points.push_back(point(robot_.x + p.cam_range * std::cos(a), robot_.y + p.cam_range * std::sin(a)));
     }
     fov.points.push_back(point(robot_.x, robot_.y));
+    // Plan candidates of the coverage optimiser (0 = chosen, drawn on top) and the chosen plan's
+    // look direction per segment.
+    const CoverageOptimizer& cov = filter_.coverage();
+    for (int i = cov.n_candidates() - 1; i >= 0; --i) {
+      const SearchPlan& c = cov.candidate(i);
+      Marker& m = make(10 + i, Marker::LINE_STRIP);
+      m.ns = "search_candidates";
+      m.scale.x = i == 0 ? 0.06 : 0.02;
+      m.color.r = m.color.g = m.color.b = i == 0 ? 1.0f : 0.6f;
+      m.color.a = i == 0 ? 1.0f : 0.5f;
+      for (int k = 0; k < c.n; ++k) m.points.push_back(point(c.wp[k].x, c.wp[k].y, 0.05f));
+      if (c.n == 1) m.points.push_back(point(c.wp[0].x, c.wp[0].y, 0.05f));
+    }
+    if (cov.n_candidates() > 0) {
+      const SearchPlan& c = cov.candidate(0);
+      Marker& looks = make(3, Marker::LINE_LIST);
+      looks.scale.x = 0.02;
+      looks.color.r = 1.0;
+      looks.color.g = 0.5;
+      for (int k = 0; k < std::max(1, c.n - 1); ++k) {
+        if (c.motion[k]) continue;
+        looks.points.push_back(point(c.wp[k].x, c.wp[k].y, 0.15f));
+        looks.points.push_back(point(c.look[k].x, c.look[k].y, 0.15f));
+      }
+    }
     marker_pub_->publish(arr);
   }
 
@@ -290,11 +334,11 @@ class LeaderSearchNode : public rclcpp::Node {
   std::string odom_frame_ = "odom";
   std::vector<float> ranges_;
   ScanView scan_;
+  uint32_t scan_seq_ = 0;
   std::array<Observation, 32> obs_;
   size_t n_obs_ = 0;
   Mode last_mode_ = Mode::TRACKING;
-  std::optional<std::chrono::steady_clock::time_point> last_tick_;
-  std::optional<std::chrono::steady_clock::time_point> last_frame_, rate_since_;
+  std::optional<rclcpp::Time> last_tick_, last_frame_, rate_since_;  // node (ROS) clock
   int frames_ = 0;
   float max_frame_gap_ = 0.0f;
   std::vector<float> marginal_;

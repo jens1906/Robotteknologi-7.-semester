@@ -18,14 +18,20 @@ leader_search:
     lambda_stop: 0.2       # [1/s] moving -> stopped
     lambda_go: 0.5         # [1/s] stopped -> moving
     blocked_mode: DROP     # DROP or REDIRECT
-    occ_memory: true       # unscanned cells keep their last lidar state (blind sectors)
+    # Occupancy: log-odds evidence per cell, one update per scan, decaying where the scan does not
+    # reach (blind sectors keep walls for a while instead of opening them).
+    occ_l_hit: 0.85        # added where a beam ends (p = 0.7)
+    occ_l_miss: -0.4       # added where a beam passes
+    occ_l_min: -2.0        # clamps
+    occ_l_max: 3.5
+    occ_l_occ: 0.5         # occupied above
+    occ_l_free: -0.2       # free below (unknown between: treated as free)
+    occ_decay: 0.98        # per scan where unobserved (1 = keep forever)
+    occ_ray_stride: 1      # free space traced every k-th beam (hits: all); 3 = -30% rasterize
     cam_fov: 1.52          # [rad] D455 horizontal FOV (87 deg)
     cam_range: 6.0         # [m] re-ID range, placeholder until calibrated
     cam_yaw: 0.0           # [rad] camera mount yaw
     p_d: [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6]  # per 1 m bin, placeholder
-    rho: 1.0               # [m] target hysteresis radius
-    delta_log: 0.69        # target hysteresis margin (log 2)
-    K_f: 30                # intercept horizon [ticks]
     t_margin: 0.5          # [s] intercept slack
     v_full: 0.5            # [m/s] MPC speed_limit[0]
     v_part: 0.2            # [m/s] MPC speed_limit[1]
@@ -41,6 +47,20 @@ leader_search:
     p_min: 0.01
     p_out_max: 0.5
     giveup_reach: 0.3      # [m] at the last-seen point: rotate in place
+
+    # Forecast: the belief predicted ahead on a coarse grid, a new one every forecast_period ticks.
+    forecast_dt: 1.0       # [s] between forecast slots
+    forecast_steps: 8      # horizon H (8 s)
+    forecast_period: 8     # [ticks]
+    coverage_coarse: 2     # coarse cell = 2 x 2 fine cells (1 m)
+    # Coverage optimiser: paths and camera headings around the shortest path, maximising the
+    # probability of seeing the leader over the horizon minus time_weight * time.
+    coverage_enabled: true # false: shortest path to the intercept, facing it
+    n_goals: 3             # alternative goals besides the intercept
+    opt_iters: 12          # local-search evaluations per tick (continues on the next tick)
+    offset_step: 0.5       # [m] waypoint offsets tried: +-1, +-2 steps
+    time_weight: 0.01      # [1/s] detection probability one second is worth
+    switch_margin: 0.02    # keep the current plan unless a new one is this much better
 
     # ROS node only
     leader_topic: /perception/leader
