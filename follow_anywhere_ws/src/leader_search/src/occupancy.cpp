@@ -1,5 +1,7 @@
 #include "leader_search/occupancy.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace leader_search {
@@ -24,6 +26,7 @@ void OccupancyMap::configure(const Params& p) {
   l_occ_ = p.occ_l_occ;
   l_free_ = p.occ_l_free;
   decay_ = p.occ_decay;
+  free_inf_ = p.occ_free_inf;
   stride_ = p.occ_ray_stride;
 }
 
@@ -97,8 +100,8 @@ void OccupancyMap::rasterize(const Pose2& robot, const ScanView* scan, bool forc
   std::fill(cur, cur + g_->N, kNone);
   const Pose2& sb = scan->sensor_in_base;
   const float cy = std::cos(robot.yaw), sy = std::sin(robot.yaw);
-  const Vec2 g0 =
-      g_->to_grid({robot.x + cy * sb.x - sy * sb.y, robot.y + sy * sb.x + cy * sb.y});
+  const Vec2 s0{robot.x + cy * sb.x - sy * sb.y, robot.y + sy * sb.x + cy * sb.y};  // odom
+  const Vec2 g0 = g_->to_grid(s0);
   // Beam directions by rotating a unit vector by angle_increment (double: no drift over a scan),
   // instead of a cos and a sin per beam.
   const double a0 = double(robot.yaw) + sb.yaw + scan->angle_min, inc = scan->angle_increment;
@@ -113,8 +116,22 @@ void OccupancyMap::rasterize(const Pose2& robot, const ScanView* scan, bool forc
     }
     const float range = scan->ranges[i];
     if (std::isnan(range) || range < scan->range_min) continue;
-    const bool hit = std::isfinite(range) && range < scan->range_max;
-    const float len = hit ? range : scan->range_max;
+    bool hit = std::isfinite(range) && range < scan->range_max;
+    float free_len = range;
+    if (hit && excl_r2_ > 0.0f) {  // a return off the excluded object: free up to it, no hit
+      const float ex = s0.x + range * dx - excl_.x, ey = s0.y + range * dy - excl_.y;
+      if (ex * ex + ey * ey < excl_r2_) {
+        hit = false;
+        free_len = std::max(0.0f, range - std::sqrt(excl_r2_));
+      }
+    }
+    // No return: free only out to free_inf_ (the scan may be built from obstacle points, where
+    // inf means nothing was reported there, e.g. the lidar's blind sector behind the robot).
+    const float len = hit ? range
+                          : (std::isfinite(range) && range < scan->range_max
+                                 ? free_len
+                                 : std::min(scan->range_max, free_inf_));
+    if (!hit && !(len > 0.0f)) continue;
     const float gx1 = g0.x + len * dx / r, gy1 = g0.y + len * dy / r;
     if (i % stride_ == 0)  // free space: every stride-th beam (they overlap near the robot)
       traverse(g0.x, g0.y, gx1, gy1, W, [&](int c) {
@@ -133,6 +150,18 @@ void OccupancyMap::rasterize(const Pose2& robot, const ScanView* scan, bool forc
     l = std::min(l_max_, std::max(l_min_, l));
     lodds_[c] = l;
     occ_[c] = classify(l);
+  }
+}
+
+void OccupancyMap::clear_disc(Vec2 p, float radius) {
+  if (!(radius > 0.0f)) return;
+  ++version_;
+  const float r2 = radius * radius;
+  for (int c = 0; c < g_->N; ++c) {
+    const Vec2 q = g_->centre(c);
+    if ((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y) > r2) continue;
+    lodds_[c] = 0.0f;
+    occ_[c] = kUnknown;
   }
 }
 

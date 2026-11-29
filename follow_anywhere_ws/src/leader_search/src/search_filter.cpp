@@ -84,6 +84,8 @@ void SearchFilter::on_loss(const TrackInit& t, const Pose2& robot, const ScanVie
   reset_state(true);
   shift_window(robot);  // the occupancy so far moves with the window
   occ_.rasterize(robot, scan, true);
+  // The leader's own returns are no wall (the seed would land in its footprint).
+  occ_.clear_disc(t.p, p_.leader_clear);
   occ_.build_edges();
 
   // Clamp p into the window (warn via SearchOutput::clamped).
@@ -189,8 +191,13 @@ SearchOutput SearchFilter::step(const Pose2& robot, const ScanView* scan, const 
   // else), so a search starts with every wall seen so far.
   const bool tracking = mode_.mode() == Mode::TRACKING;
   if (tracking) {
+    // The leader shows up in the scan: its returns are not walls.
+    const bool here = match && match->has_track;
+    const bool known = here || has_track_;
+    occ_.set_exclusion(here ? match->track.p : last_seen_, known ? p_.leader_clear : 0.0f);
     shift_window(robot);
     occ_.rasterize(robot, scan);
+    occ_.set_exclusion(Vec2{}, 0.0f);
   }
 
   // Reacquired: back to TRACKING at once; the tracker is reseeded from the detection.

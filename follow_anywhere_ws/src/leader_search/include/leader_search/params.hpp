@@ -33,7 +33,18 @@ struct Params {
   float occ_l_max = 3.5f;
   float occ_l_occ = 0.5f;      // occupied above this
   float occ_l_free = -0.2f;    // free below this (unknown in between: treated as free)
-  float occ_decay = 0.98f;     // per scan, cells the scan does not reach (1 = keep forever)
+  // Per scan, cells the scan does not reach (1 = keep forever). 0.995 at 15 Hz: an unseen wall
+  // stays occupied for ~25 s (0.98 forgot walls behind the robot in ~6 s).
+  float occ_decay = 0.995f;
+  // [m] free space along a beam without a return (inf / >= range_max). 0: none, such a beam carries
+  // no information. The robot's /perception/scan is built from obstacle points: inf there means
+  // "nothing reported" (blind sector behind, gaps between wall pieces), not "free to range_max".
+  float occ_free_inf = 0.0f;
+  // [m] the leader is no wall: while tracking, scan returns within this distance of the leader
+  // are not hits, and at the loss the occupancy within it of the last-seen point is cleared (the
+  // scan is built from every lidar cluster, the leader's included; otherwise the seed lands in the
+  // leader's own footprint, where its mass is stuck and the camera never sees it).
+  float leader_clear = 0.6f;
   int32_t occ_ray_stride = 1;  // every beam marks its hit; free space is traced every k-th beam
   float cam_fov = 1.52f;       // [rad] D455 horizontal FOV
   float cam_range = 6.0f;      // [m] re-ID range
@@ -46,7 +57,13 @@ struct Params {
   float sector_full = 1.4f;    // [rad] MPC full-vision sector edge
   float sector_part = 2.3f;    // [rad] MPC partial-vision sector edge
   int32_t inflate_cells = 0;   // planner obstacle inflation
-  float wall_cost = 1.0f;      // [m] planner: extra cost of entering a cell next to a wall
+  // Planner clearance. The follower MPC keeps ~0.9 m from every lidar piece (velocity unknown: its
+  // margin grows by 0.5 m), so it cannot drive close to walls: gaps below ~1.8 m and doors are
+  // impassable for it. Entering a cell with clearance d < clearance costs
+  // wall_cost * (1 - d / clearance) more [m], and string pulling keeps the clearance of the grid
+  // path (up to clearance) instead of cutting corners.
+  float wall_cost = 4.0f;
+  float clearance = 1.0f;      // [m]
   float path_spacing = 0.1f;   // [m] output path resampling
   float tail_cut = 1e-6f;      // belief below this is set to 0 (skips empty cells; 0 = exact)
   float standoff = 1.0f;       // [m] SEARCH path stops this far before the intercept (look)
@@ -69,7 +86,12 @@ struct Params {
   int32_t opt_iters = 12;         // local-search evaluations per tick (it continues next tick)
   float offset_step = 0.5f;       // [m] lateral waypoint offsets tried: +-1 and +-2 steps
   float time_weight = 0.01f;      // [1/s] cost of time to the goal, in detection probability
-  float switch_margin = 0.02f;    // keep the current plan unless a new one is this much better
+  // Hysteresis: a new plan replaces the current one only when its J is higher by
+  // switch_margin + switch_rel * |J_current|, and not within switch_hold s of the last switch
+  // (unless the current plan cannot be driven any more).
+  float switch_margin = 0.02f;
+  float switch_rel = 0.25f;
+  float switch_hold = 2.0f;       // [s]
 };
 
 // Checks ranges and consistency. Writes a reason to *err when false.

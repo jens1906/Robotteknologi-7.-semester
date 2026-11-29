@@ -125,9 +125,16 @@ void BeliefFilter::seed(const TrackInit& t, Vec2 p, const OccupancyMap& occ,
     scratch[c] = g;
     gs += g;
   }
-  if (!(gs > 0.0f)) {  // degenerate: everything on p's cell
+  if (!(gs > 0.0f)) {  // degenerate: everything on the free cell nearest p (not in a wall)
     std::fill(scratch, scratch + G.N, 0.0f);
-    scratch[G.cell_of(p)] = 1.0f;
+    int32_t best = G.cell_of(p);
+    float bd = kInf;
+    for (int c = 0; c < G.N; ++c) {
+      if (occ.occupied(c) || !G.inside[c]) continue;
+      const float e = dist(G.centre(c), p);
+      if (e < bd) bd = e, best = c;
+    }
+    scratch[best] = 1.0f;
     gs = 1.0f;
   }
   const float ps = !p_->stopped_enabled ? 0.0f : (vn < p_->v_stop ? 0.5f : p_->p_stop0);

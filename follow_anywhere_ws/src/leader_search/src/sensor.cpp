@@ -15,13 +15,16 @@ void CameraModel::configure(const Params& p) {
   for (int k = 0; k < kPdBins; ++k) miss_[k + 1] = 1.0f - p.p_d[k];
 }
 
-// Rays half a cell apart at full range across the FOV; each stops at the first occupied cell.
+// Rays half a cell apart at full range across the FOV; each stops at the first occupied cell, which
+// it still sees (a cell is 0.5 m: a leader standing against a wall or pillar is in a wall cell; the
+// robot's own cell does not stop the ray).
 // visit(c, seen value) once per newly seen cell (seen_ marks them).
 template <class F>
 void CameraModel::rays(const Pose2& robot, const OccupancyMap& occ, F&& visit) {
   const float r = g_->r;
   const float yaw = robot.yaw + yaw_;
   const Vec2 g0 = g_->to_grid(xy(robot));
+  const int32_t own = g_->cell_of(xy(robot));
   const float step = spacing_ * r / range_;  // ray spacing at full range
   const float range2 = range_ * range_;
   const int n_rays = static_cast<int>(std::ceil(fov_ / step)) + 1;
@@ -30,8 +33,8 @@ void CameraModel::rays(const Pose2& robot, const OccupancyMap& occ, F&& visit) {
     const float gx1 = g0.x + range_ * std::cos(a) / r;
     const float gy1 = g0.y + range_ * std::sin(a) / r;
     traverse(g0.x, g0.y, gx1, gy1, g_->W, [&](int c) {
-      if (occ.occupied(c)) return false;
-      if (seen_[c]) return true;
+      const bool stop = c != own && occ.occupied(c);
+      if (seen_[c]) return !stop;
       const Vec2 q = g_->centre(c);
       const float d2 = (q.x - robot.x) * (q.x - robot.x) + (q.y - robot.y) * (q.y - robot.y);
       if (d2 <= range2) {
@@ -40,7 +43,7 @@ void CameraModel::rays(const Pose2& robot, const OccupancyMap& occ, F&& visit) {
         seen_[c] = static_cast<uint8_t>(1 + bin);
         visit(c, seen_[c]);
       }
-      return true;
+      return !stop;
     });
   }
 }

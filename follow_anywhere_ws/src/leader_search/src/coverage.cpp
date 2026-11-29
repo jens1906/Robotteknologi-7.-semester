@@ -7,6 +7,15 @@ namespace leader_search {
 namespace {
 
 constexpr float kSimDt = 0.2f;  // [s] robot motion integration step of the scorer
+constexpr float kLookMargin = 0.1f;  // [rad] inside the MPC's full-vision sector edge
+
+// Camera yaw while driving along seg_yaw: towards want, but at most just inside the full-vision
+// sector off the travel direction. Further round the MPC caps the speed (to 0 backwards) and the
+// heading cost holds the camera there: the robot stands and stares instead of going.
+float driving_yaw(float want, float seg_yaw, float sector_full) {
+  const float lim = std::max(0.0f, sector_full - kLookMargin);
+  return seg_yaw + std::min(lim, std::max(-lim, wrap(want - seg_yaw)));
+}
 
 Vec2 add(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
 Vec2 sub(Vec2 a, Vec2 b) { return {a.x - b.x, a.y - b.y}; }
@@ -102,6 +111,7 @@ void CoverageOptimizer::score(SearchPlan* plan, const Pose2& robot, const Foreca
     if (!plan->motion[ls]) {
       const Vec2 l = sub(plan->look[ls], pos);
       if (l.x * l.x + l.y * l.y > 0.04f) want = std::atan2(l.y, l.x);
+      if (seg < n - 1) want = driving_yaw(want, seg_yaw, p.sector_full);
     }
     const float turn = p.omega_max * h;
     yaw += std::min(turn, std::max(-turn, wrap(want - yaw)));
@@ -168,7 +178,36 @@ void CoverageOptimizer::score(SearchPlan* plan, const Pose2& robot, const Foreca
   plan->P = std::min(1.0f, p_det);
   plan->T = T;
   plan->J = plan->P - p.time_weight * T;
-  plan->expect = ew > 0.0f ? mul(ex, 1.0f / ew) : plan->goal;
+  plan->expect = ew > 0.0f ? mul(ex, 1.0f / ew) : fallback_expect(*plan, fc, t_now);
+}
+
+Vec2 CoverageOptimizer::fallback_expect(const SearchPlan& plan, const Forecast& fc,
+                                        float t_now) const {
+  const Grid& cg = fc.grid();
+  const int H = fc.steps();
+  const float tj = (t_now + std::max(0.0f, plan.T) - fc.t0()) / fc.dt();
+  const int j = std::min(H, std::max(0, static_cast<int>(std::lround(tj))));
+  const float* b = fc.slot(j);
+  const int32_t gc = cg.cell_of(plan.goal);
+  if (gc >= 0) {
+    const int x = gc % cg.W, y = gc / cg.W;
+    double s = 0, sx = 0, sy = 0;
+    for (int dy = -1; dy <= 1; ++dy)
+      for (int dx = -1; dx <= 1; ++dx) {
+        if (!cg.in_square(x + dx, y + dy)) continue;
+        const int q = (y + dy) * cg.W + x + dx;
+        const Vec2 cc = cg.centre(q);
+        s += b[q];
+        sx += b[q] * cc.x;
+        sy += b[q] * cc.y;
+      }
+    if (s > 0) return Vec2{float(sx / s), float(sy / s)};
+  }
+  int32_t best = -1;
+  float bv = 0.0f;
+  for (int c = 0; c < cg.N; ++c)
+    if (b[c] > bv) bv = b[c], best = c;
+  return best >= 0 ? local_mean(fc, b, best) : plan.goal;
 }
 
 int32_t CoverageOptimizer::visible(const Pose2& pose, const Grid& cg, const int32_t** cells,
@@ -471,10 +510,11 @@ bool CoverageOptimizer::from_goal(const Pose2& robot, const GridPlanner& planner
   return true;
 }
 
-bool CoverageOptimizer::segment_free(const GridPlanner& planner, Vec2 a, Vec2 b) const {
+bool CoverageOptimizer::segment_free(const GridPlanner& planner, Vec2 a, Vec2 b,
+                                     bool clear) const {
   const int32_t cb = g_->cell_of(b);
   if (cb < 0 || planner.blocked(cb)) return false;
-  return planner.line_of_sight(a, b, true);
+  return planner.line_of_sight(a, b, clear);
 }
 
 // A waypoint the optimiser adds or moves: on a free cell that is not next to a wall.
@@ -486,7 +526,9 @@ bool CoverageOptimizer::waypoint_ok(const GridPlanner& planner, Vec2 q) const {
 }
 
 // Last tick's plan from the current pose: drop the part already driven (up to the segment the
-// robot is closest to) and start from the robot. False if what is left is no longer free.
+// robot is closest to) and start from the robot. False if what is left is no longer free. Only
+// collision-free, not clear of the wall-adjacent cells: in a door or between pillars every cell is
+// next to a wall, and dropping the plan there flips the route every tick.
 bool CoverageOptimizer::retime(const SearchPlan& prev, const Pose2& robot,
                                const GridPlanner& planner, SearchPlan* out) const {
   const Vec2 rp = xy(robot);
@@ -515,7 +557,7 @@ bool CoverageOptimizer::retime(const SearchPlan& prev, const Pose2& robot,
   out->n = n;
   if (n == 2 && dist(out->wp[0], out->wp[1]) < 1e-3f) out->n = 1;
   for (int i = 0; i + 1 < out->n; ++i)
-    if (!segment_free(planner, out->wp[i], out->wp[i + 1])) return false;
+    if (!segment_free(planner, out->wp[i], out->wp[i + 1], false)) return false;
   return true;
 }
 
@@ -527,10 +569,14 @@ void CoverageOptimizer::local_search(SearchPlan* best, const Pose2& robot,
                                      const Vec2* looks, int32_t n_looks) {
   const Params& p = *p_;
   int budget = p.opt_iters;
+  // A change must be clearly better: the look rule of a segment (camera on the target vs. the way
+  // ahead) often scores within noise of the other, and taking whichever is ahead this tick swings
+  // the heading reference by up to the sector edge every tick.
   auto offer = [&](SearchPlan& c) {
     score(&c, robot, fc, t_now);
     --budget;
-    if (c.J > best->J + 1e-6f) {
+    const float need = 0.25f * p.switch_margin + 0.2f * p.switch_rel * std::fabs(best->J);
+    if (c.J > best->J + std::max(1e-6f, need)) {
       *best = c;
       return true;
     }
@@ -637,11 +683,16 @@ int32_t CoverageOptimizer::look_points(const Forecast& fc, const Vec2* goals, in
 
 PathView CoverageOptimizer::emit(const SearchPlan& plan, const Pose2& robot,
                                  GridPlanner& planner) const {
+  const float sector = p_->sector_full;
   return planner.resample(robot, plan.wp, plan.n, [&](int seg, Vec2 q, float seg_yaw) {
     const int s = std::min(seg, std::max(0, plan.n - 2));
     if (plan.motion[s]) return seg_yaw;
     const float lx = plan.look[s].x - q.x, ly = plan.look[s].y - q.y;
-    return std::hypot(lx, ly) > 0.2f ? std::atan2(ly, lx) : seg_yaw;
+    if (!(std::hypot(lx, ly) > 0.2f)) return seg_yaw;
+    const float want = std::atan2(ly, lx);
+    // Turning in place (one waypoint) or at the end: free; while driving: within the sector.
+    if (plan.n <= 1 || dist(q, plan.wp[plan.n - 1]) < 1e-3f) return want;
+    return driving_yaw(want, seg_yaw, sector);
   });
 }
 
@@ -683,19 +734,59 @@ CoverageOptimizer::Result CoverageOptimizer::plan(const Pose2& robot, const Occu
   }
   if (best < 0) return res;
   SearchPlan chosen = cand_[best];
-  if (p.coverage_enabled) {
-    // Hysteresis: the current plan (re-timed) stays unless a new one is better by switch_margin.
+  if (p.coverage_enabled && has_prev_) {
+    // Hysteresis. The current branch: the fresh candidates heading for a goal near the last plan's
+    // goal (the forecast moved it: the goal follows), the last plan re-timed, or, when neither
+    // exists, a new path to the last goal. The re-timed plan keeps its route unless a fresh one to
+    // the same goal is better by the margin (two routes round a pillar score alike and the best
+    // flips with every scan); another branch must beat the branch by switch_margin +
+    // switch_rel * |J| and not within switch_hold of the last switch.
+    const float same = 2.0f * fc.grid().r;
+    const int n_fresh = n_cand_;
+    int bb = -1, ob = -1;  // best of the current branch / of the others
+    for (int i = 0; i < n_fresh; ++i) {
+      int& k = dist(cand_[i].goal, prev_.goal) < same ? bb : ob;
+      if (k < 0 || cand_[i].J > cand_[k].J) k = i;
+    }
     SearchPlan warm;
-    if (has_prev_ && retime(prev_, robot, planner, &warm)) {
+    bool have_warm = retime(prev_, robot, planner, &warm);
+    if (!have_warm && bb < 0) {
+      Vec2 pt;
+      const int32_t cell = fine_goal(planner, fc, prev_.goal, &pt);
+      have_warm = cell >= 0 && from_goal(robot, planner, cell, pt, &warm);
+    }
+    if (have_warm && n_cand_ < kMaxCand) {  // at most 2 (n_goals + 1) fresh: there is room
+      if (bb >= 0) warm.goal = cand_[bb].goal;  // the branch's goal as the forecast has it now
       score(&warm, robot, fc, t_now);
       cand_[n_cand_++] = warm;
-      if (warm.J + p.switch_margin >= chosen.J) chosen = warm;
+      if (bb < 0 ||
+          warm.J + p.switch_margin + p.switch_rel * std::fabs(warm.J) >= cand_[bb].J)
+        bb = n_cand_ - 1;
     }
+    if (bb >= 0) {
+      chosen = cand_[bb];
+      const bool hold_over = t_now - last_switch_t_ >= p.switch_hold;
+      if (ob >= 0 && hold_over &&
+          cand_[ob].J > chosen.J + p.switch_margin + p.switch_rel * std::fabs(chosen.J)) {
+        chosen = cand_[ob];
+        last_switch_t_ = t_now;
+      }
+    } else {
+      last_switch_t_ = t_now;  // the branch is gone: take the best, a switch
+    }
+  }
+  if (p.coverage_enabled) {
     Vec2 looks[kMaxLooks];
     const int32_t nl = look_points(fc, goals, ng, looks, kMaxLooks);
     local_search(&chosen, robot, planner, fc, t_now, looks, nl);
   }
   const bool switched = has_prev_ && dist(chosen.goal, prev_.goal) > 2.0f * fc.grid().r;
+  constexpr float kTargetGain = 0.2f;  // per tick: ~0.5 s time constant at 10 Hz
+  if (!has_prev_ || switched) {
+    target_ = chosen.expect;
+  } else {
+    target_ = add(target_, mul(sub(chosen.expect, target_), kTargetGain));
+  }
   prev_ = chosen;
   has_prev_ = true;
   // Debug order: the chosen plan first.
@@ -707,7 +798,7 @@ CoverageOptimizer::Result CoverageOptimizer::plan(const Pose2& robot, const Occu
   if (timer) timer->end(kStPath);
   res.valid = path->size > 0;
   res.goal = chosen.goal;
-  res.target = chosen.expect;
+  res.target = target_;
   res.switched = switched;
   res.p_detect = chosen.P;
   return res;

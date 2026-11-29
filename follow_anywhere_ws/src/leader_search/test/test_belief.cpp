@@ -232,7 +232,8 @@ TEST(Observe, SeenScaledOccludedUntouched) {
   EXPECT_GT(n_seen, 40);
   // Behind the wall, in the FOV and in range: occluded.
   EXPECT_FALSE(f.seen()[f.cell_of({3.25f, 0.25f})]);
-  EXPECT_FALSE(f.seen()[f.cell_of({2.25f, 0.25f})]);  // the wall cell itself
+  // The wall cell itself is seen (a leader against the wall stands in it), nothing behind it.
+  EXPECT_TRUE(f.seen()[f.cell_of({2.25f, 0.25f})]);
   EXPECT_TRUE(f.seen()[f.cell_of({1.25f, 0.25f})]);
   EXPECT_TRUE(f.seen()[f.cell_of({3.25f, 2.75f})]);  // in the FOV, beside the wall
   EXPECT_FALSE(f.seen()[f.cell_of({-1.25f, 0.25f})]);  // behind the robot

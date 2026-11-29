@@ -16,8 +16,17 @@ class OccupancyMap {
 
   // Bayesian occupancy update from one scan (inverse sensor model, one update per cell and scan):
   // a cell a beam ends in gets l_hit, cells it passes through l_miss, the rest decay toward 0.
+  // A beam without a return marks free space only out to occ_free_inf (0: none).
   // Skips a scan with the same nonzero seq as the last one unless force. Null: no update.
   void rasterize(const Pose2& robot, const ScanView* scan, bool force = false);
+  // Returns within radius of p (odom) are no hits (the beam is free up to them) in the following
+  // rasterize() calls; radius 0 turns it off.
+  void set_exclusion(Vec2 p, float radius) {
+    excl_ = p;
+    excl_r2_ = radius * radius;
+  }
+  // Back to unknown: every cell whose centre is within radius of p.
+  void clear_disc(Vec2 p, float radius);
   // Window moved by (dx, dy) whole cells: new(x, y) = old(x + dx, y + dy); new cells unknown.
   void shift(int dx, int dy);
   // Coarse copy of a finer map: a coarse cell is occupied when at least 2 of the fine cells whose
@@ -56,8 +65,10 @@ class OccupancyMap {
 
   const Grid* g_ = nullptr;
   float l_hit_ = 0.0f, l_miss_ = 0.0f, l_min_ = 0.0f, l_max_ = 0.0f, l_occ_ = 0.0f,
-        l_free_ = 0.0f, decay_ = 1.0f;
+        l_free_ = 0.0f, decay_ = 1.0f, free_inf_ = 0.0f;
   int32_t stride_ = 1;
+  Vec2 excl_;
+  float excl_r2_ = 0.0f;
   uint32_t last_seq_ = 0;
   uint64_t version_ = 0;
   Span<float> lodds_;

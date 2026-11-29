@@ -23,6 +23,9 @@ TEST(Params, YamlMatchesDefaults) {
   EXPECT_EQ(p.coverage_enabled, d.coverage_enabled);
   EXPECT_EQ(p.opt_iters, d.opt_iters);
   EXPECT_FLOAT_EQ(p.switch_margin, d.switch_margin);
+  EXPECT_FLOAT_EQ(p.switch_rel, d.switch_rel);
+  EXPECT_FLOAT_EQ(p.switch_hold, d.switch_hold);
+  EXPECT_FLOAT_EQ(p.occ_free_inf, d.occ_free_inf);
   for (int k = 0; k < kPdBins; ++k) EXPECT_FLOAT_EQ(p.p_d[k], d.p_d[k]);
 }
 

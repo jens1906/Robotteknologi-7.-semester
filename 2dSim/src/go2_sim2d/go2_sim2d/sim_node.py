@@ -1,7 +1,8 @@
 """The 2D sim: a kinematic Go2 in a go2_scenarios world, with the robot's ROS interface.
 
-No physics: the robot moves exactly as commanded through the sport API (after
-the clamp and an optional first-order lag), and stops in front of static
+No physics: the robot moves as commanded through the sport API, with the
+dead band, gain, speed limits, lag and acceleration limit fitted to the real
+Go2 (see the sport API parameters), and stops in front of static
 objects and movers instead of pushing them. People walk through it, like the
 Gazebo actors. Runs and stamps on wall-clock time, like the robot.
 
@@ -79,12 +80,20 @@ class Sim2d(Node):
         self.declare_parameter('sportmodestate_rate', 260.0)
         self.declare_parameter('lf_rate', 18.0)
         self.declare_parameter('ground_truth_rate', 50.0)
-        # Sport API, as in Gazebo's go2_robot_emulator/sport_api.py; the robot
-        # reaches a new speed in ~0.1 s.
+        # Sport API response, fitted to the real Go2 in the RosBag/2026-11-20
+        # bags (command -> /utlidar/robot_odom). Per axis [vx, vy, wz]:
+        # commands below `deadband` are ignored (the robot doesn't step), the
+        # rest is scaled by `velocity_gain`, clamped to max_*, then followed
+        # with a first-order lag `response_time` and at most `max_accel`.
+        # Gain 1, deadband 0, max_accel 0 (= no limit) gives the ideal robot.
         self.declare_parameter('cmd_timeout', 0.5)
-        self.declare_parameter('response_time', 0.1)
+        self.declare_parameter('velocity_gain', [0.82, 0.73, 0.86])
+        self.declare_parameter('deadband', [0.04, 0.06, 0.04])
+        self.declare_parameter('response_time', [0.14, 0.13, 0.03])
+        self.declare_parameter('max_accel', [2.0, 1.6, 1.7])
+        # Limits of the speed reached (after velocity_gain), not of the command.
         self.declare_parameter('max_vx', 0.6)
-        self.declare_parameter('max_vy', 0.4)
+        self.declare_parameter('max_vy', 0.75)
         self.declare_parameter('max_wz', 1.6)
         self.declare_parameter('robot_radius', 0.35)
         # Odometry error: std of the relative error of each velocity component
@@ -97,7 +106,10 @@ class Sim2d(Node):
         self.world = World(param('world'))
         self._dt = 1.0 / param('rate')
         self._cmd_timeout = param('cmd_timeout')
-        self._tau = param('response_time')
+        self._gain = list(param('velocity_gain'))
+        self._deadband = list(param('deadband'))
+        self._tau = list(param('response_time'))
+        self._accel = list(param('max_accel'))
         self._limits = [param('max_vx'), param('max_vy'), param('max_wz')]
         self._robot_radius = param('robot_radius')
         self._drift = param('odom_drift')
@@ -176,10 +188,20 @@ class Sim2d(Node):
         if self._down:
             self.get_logger().info('Move ignored while lying down', throttle_duration_sec=2.0)
             return
-        self._target = [max(-lim, min(lim, v)) for v, lim in zip(cmd, self._limits)]
+        self._target = [0.0 if abs(v) < db else max(-lim, min(lim, v * gain))
+                        for v, db, gain, lim in zip(cmd, self._deadband, self._gain,
+                                                    self._limits)]
         self._last_move = time.monotonic()
 
     # ---- Simulation ----
+
+    @staticmethod
+    def _approach(v, goal, tau, accel, dt):
+        """One step of the first-order lag tau, limited to accel (0 = no limit)."""
+        step = (goal - v) * (1.0 - math.exp(-dt / tau) if tau > 0 else 1.0)
+        if accel > 0:
+            step = max(-accel * dt, min(accel * dt, step))
+        return v + step
 
     def _tick(self) -> None:
         now = time.monotonic()
@@ -191,8 +213,8 @@ class Sim2d(Node):
         if self._last_move is not None and now - self._last_move > self._cmd_timeout:
             self._last_move = None
             self._target = [0.0, 0.0, 0.0]
-        alpha = 1.0 - math.exp(-dt / self._tau) if self._tau > 0 else 1.0
-        self._velocity = [v + alpha * (g - v) for v, g in zip(self._velocity, self._target)]
+        self._velocity = [self._approach(v, g, tau, acc, dt) for v, g, tau, acc in
+                          zip(self._velocity, self._target, self._tau, self._accel)]
         if self._last_move is None and all(abs(v) < 1e-3 for v in self._velocity):
             self._velocity = [0.0, 0.0, 0.0]
 

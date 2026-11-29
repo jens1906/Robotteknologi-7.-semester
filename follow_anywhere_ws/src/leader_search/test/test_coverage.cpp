@@ -107,9 +107,19 @@ TEST(Planner, PathGoesAroundWallAndFacesIntercept) {
       const float step = std::hypot(q.x - path.poses[i - 1].x, q.y - path.poses[i - 1].y);
       EXPECT_LE(step, p.path_spacing + 1e-4f);
     }
-    if (std::hypot(out.intercept.x - q.x, out.intercept.y - q.y) > 0.3f) {
-      EXPECT_NEAR(wrap_angle(q.yaw - std::atan2(out.intercept.y - q.y, out.intercept.x - q.x)), 0,
-                  1e-4);
+    // Faces the intercept, or, while driving, turns towards it as far as the full-vision sector
+    // off the travel direction allows (further round the MPC cannot drive).
+    if (std::hypot(out.intercept.x - q.x, out.intercept.y - q.y) > 0.3f && i > 0 &&
+        i + 1 < path.size) {
+      const Pose2& nx = path.poses[i + 1];
+      const Pose2& pv = path.poses[i - 1];
+      const float travel = std::atan2(nx.y - q.y, nx.x - q.x);
+      if (std::fabs(wrap_angle(travel - std::atan2(q.y - pv.y, q.x - pv.x))) > 1e-3f) continue;  // corner
+      const float face = std::atan2(out.intercept.y - q.y, out.intercept.x - q.x);
+      const float lim = p.sector_full - 0.1f;
+      const float off = wrap_angle(face - travel);
+      const float want = travel + std::min(lim, std::max(-lim, off));
+      EXPECT_NEAR(wrap_angle(q.yaw - want), 0, 2e-3) << "pose " << i;
     }
   }
   float ymax = -1e9;  // around the end of the wall (y > 1.5)
@@ -202,9 +212,11 @@ TEST(Coverage, NeverWorseThanTheShortestPath) {
 // way ahead, then through the door) and sees more of the mass.
 TEST(Coverage, LooksThroughTheDoorway) {
   const int W = 20;
-  std::vector<std::pair<int, int>> walls;  // wall along odom y = 1 (window row 12), door x in [1, 2)
+  // Wall along odom y = 1 (window row 12), door x in [0.5, 2): its middle is clear enough for the MPC
+  // (a 1 m door is not: the planner treats it as a last resort).
+  std::vector<std::pair<int, int>> walls;
   for (int x = 0; x < W; ++x)
-    if (x != 12 && x != 13) walls.push_back({x, 12});
+    if (x < 11 || x > 13) walls.push_back({x, 12});
   Params pc = test_params(), pb = baseline_params();
   SearchFilter fc, fb;
   ASSERT_TRUE(fc.init(pc));
@@ -262,6 +274,48 @@ TEST(Coverage, HysteresisKeepsThePlanBetweenNearlyEqualBranches) {
   }
   EXPECT_GT(ticks, 30);
   EXPECT_LE(switches, 2);
+}
+
+// The robot drives the plan through the T-junction: no two branch switches within switch_hold
+// (driving changes the view every tick, which used to flip the plan between the arms), and the
+// target follows the forecast instead of staying where the first plan put it.
+TEST(Coverage, DrivingDoesNotFlipBetweenBranches) {
+  Params p = test_params();
+  SearchFilter f;
+  ASSERT_TRUE(f.init(p));
+  auto occ = occ_with(f, t_junction_cells(f.window_cells()));
+  f.debug_set_occ(occ.data());
+  f.on_loss(track_at(0.75f, 0.25f, 1.0f, 0), Pose2{}, nullptr);
+  Pose2 robot{};
+  const float dt = 0.1f;
+  float t = 0.0f, last_switch = -1e9f, min_gap = 1e9f;
+  Vec2 first_target{}, last_target{};
+  int ticks = 0;
+  for (int k = 0; k < 80; ++k, t += dt) {
+    SearchOutput out = f.step(robot, nullptr, nullptr, 0, dt);
+    if (out.mode != Mode::SEARCH) break;
+    if (!out.path_valid) continue;
+    if (ticks++ == 0) first_target = out.target;
+    last_target = out.target;
+    if (out.target_switched) {
+      min_gap = std::min(min_gap, t - last_switch);
+      last_switch = t;
+    }
+    // Drive 0.04 m along the path (0.4 m/s), facing its pose.
+    const PathView& path = out.path;
+    const int i = std::min(path.size - 1, 1);
+    const Vec2 d{path.poses[i].x - robot.x, path.poses[i].y - robot.y};
+    const float len = std::hypot(d.x, d.y);
+    if (len > 1e-3f) {
+      const float s = std::min(len, 0.4f * dt) / len;
+      robot = Pose2{robot.x + d.x * s, robot.y + d.y * s, path.poses[i].yaw};
+    } else {
+      robot.yaw = path.poses[i].yaw;
+    }
+  }
+  EXPECT_GT(ticks, 30);
+  EXPECT_GE(min_gap, p.switch_hold - 1e-3f);
+  EXPECT_GT(dist(first_target, last_target), 0.1f);
 }
 
 TEST(Coverage, PathIsCollisionFreeAndEvenlySpaced) {

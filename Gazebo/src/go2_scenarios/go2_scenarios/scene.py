@@ -12,7 +12,9 @@ Path options: speed (m/s), mode ("loop", the default for people: walk back
 to the first point and repeat; "pingpong", the default for movers: walk the
 path forwards then backwards; "once": walk the path once, then stand at its
 last point), start_delay (s of sim time standing at the
-first point before walking).
+first point before walking), waits ("once" paths only: seconds to stand at
+each path point on arriving, one value per point; the first point's value adds
+to start_delay, the last point's is moot).
 
 timeline() is the one definition of where a path entity is when: to_sdf()
 writes it as actor waypoints and scene_runner interpolates it for the
@@ -128,13 +130,23 @@ def timeline(entity):
     """
     corners = _points(entity)
     speed = float(entity.get('speed', 1.0))
+    waits = [float(w) for w in entity.get('waits', [])]
+    if waits and entity.get('mode', 'loop') != 'once':
+        raise ValueError(f"'{entity['name']}': waits need mode: once")
+    if len(waits) > len(corners) or any(w < 0.0 for w in waits):
+        raise ValueError(f"'{entity['name']}': waits must be >= 0, at most one per path point")
     keys = []
     t = 0.0
-    for (x0, y0), (x1, y1) in zip(corners, corners[1:]):
+    for i, ((x0, y0), (x1, y1)) in enumerate(zip(corners, corners[1:])):
         length = math.hypot(x1 - x0, y1 - y0)
         if length == 0.0:
             raise ValueError(f"'{entity['name']}': repeated point {x0, y0} in path")
         yaw = math.atan2(y1 - y0, x1 - x0)
+        if i < len(waits) and waits[i] > 0.0:
+            # Stand at this point: arrive (facing the way it came), then wait, then turn and go.
+            arrive_yaw = keys[-1][3] if keys else yaw
+            keys.append((t, x0, y0, arrive_yaw))
+            t += waits[i]
         pieces = max(1, math.ceil(length / WAYPOINT_SPACING))
         for i in range(pieces):
             f = i / pieces

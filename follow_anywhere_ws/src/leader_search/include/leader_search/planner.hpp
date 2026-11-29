@@ -47,11 +47,16 @@ class GridPlanner {
   bool reachable(int32_t c) const { return c >= 0 && std::isfinite(dist_[c]); }
   bool blocked(int32_t c) const { return blocked_[c] != 0; }
   bool near_wall(int32_t c) const { return near_[c] != 0; }  // free, next to a blocked cell
+  // [m] approximate distance from the cell centre to the nearest wall surface (0 in a wall).
+  float clearance(int32_t c) const { return clr_[c]; }
   int32_t nearest_reachable(Vec2 q) const;  // reachable cell closest to q, -1 if none
 
   // Straight segment over cells that are not blocked; with avoid_near also not next to a wall
   // (the end cells excepted). Uses the obstacles of the last plan().
   bool line_of_sight(Vec2 a, Vec2 b, bool avoid_near = false) const;
+  // Straight segment over cells that are not blocked and have clearance >= min_clear (a's cell
+  // excepted: the robot may stand closer).
+  bool line_clear(Vec2 a, Vec2 b, float min_clear) const;
 
   // Corner polyline robot -> goal along the last plan's parent chain to goal_cell, string-pulled
   // (segments keep clear of wall-adjacent cells). out[0] = robot, out[n-1] = goal (or, when cap is
@@ -66,7 +71,9 @@ class GridPlanner {
   template <class YawFn>
   PathView resample(const Pose2& robot, const Vec2* poly, int32_t n, YawFn&& yaw);
   // corners + cut_end + resample with every pose facing look_at (the segment when closer than
-  // 0.2 m). Returns an empty view when goal_cell is unreachable.
+  // 0.2 m), while driving at most just inside the MPC's full-vision sector off the travel
+  // direction (beyond it the robot cannot drive). Returns an empty view when goal_cell is
+  // unreachable.
   PathView build_path(const Pose2& robot, int32_t goal_cell, Vec2 goal, Vec2 look_at,
                       float standoff);
   // Single pose: rotate in place.
@@ -78,6 +85,8 @@ class GridPlanner {
   const Grid* g_ = nullptr;
   int32_t inflate_ = 0;
   float wall_cost_ = 0.0f, spacing_ = 0.1f;
+  float look_lim_ = kPi;
+  float clear_want_ = 1.0f;  // build_path: camera at most this far off the travel direction
   Span<uint8_t> blocked_, wall_, near_, goal_;
   // blocked_ / wall_ / near_ are derived from this occupancy version (rebuilt only when it
   // changes); plan() unblocks its start cell, which the next plan() restores.
@@ -86,7 +95,7 @@ class GridPlanner {
   int32_t unblocked_ = -1;
   uint8_t unblocked_was_ = 0;
   Span<int32_t> goals_, parent_, chain_;
-  Span<float> dist_;
+  Span<float> dist_, clr_;
   Span<Vec2> corners_;
   Span<Pose2> path_;
   MinHeap heap_;

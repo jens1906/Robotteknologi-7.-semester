@@ -48,6 +48,7 @@ void GridPlanner::carve(const Grid& g, const Params& p, Arena& a) {
   goal_ = a.alloc<uint8_t>(N);
   goals_ = a.alloc<int32_t>(N);
   dist_ = a.alloc<float>(N);
+  clr_ = a.alloc<float>(N);
   parent_ = a.alloc<int32_t>(N);
   heap_.carve(g.NS + 1, a);
   chain_ = a.alloc<int32_t>(N);
@@ -60,7 +61,9 @@ void GridPlanner::carve(const Grid& g, const Params& p, Arena& a) {
 void GridPlanner::configure(const Params& p) {
   inflate_ = p.inflate_cells;
   wall_cost_ = p.wall_cost;
+  clear_want_ = p.clearance;
   spacing_ = p.path_spacing;
+  look_lim_ = std::max(0.0f, p.sector_full - 0.1f);
 }
 
 // Entering a cell next to a blocked one costs wall_cost more (deviation: soft clearance; hard
@@ -117,6 +120,33 @@ void GridPlanner::plan(const OccupancyMap& occ, int32_t start, const int32_t* go
     }
     std::memcpy(near_.data(), ver, static_cast<size_t>(N));
     std::memset(ver, 0, static_cast<size_t>(N));
+    // Clearance: chamfer distance (r, r sqrt 2) between cell centres to the nearest wall cell, in
+    // two passes, minus half a cell (the wall surface lies somewhere in its cell).
+    float* d = clr_.data();
+    for (int c = 0; c < N; ++c) d[c] = wall_[c] ? 0.0f : kInf;
+    const float dg = r * std::sqrt(2.0f);
+    auto relax = [&](int c, int x, int y, int dx, int dy, float w) {
+      const int nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= W) return;
+      d[c] = std::min(d[c], d[ny * W + nx] + w);
+    };
+    for (int y = 0; y < W; ++y)
+      for (int x = 0; x < W; ++x) {
+        const int c = y * W + x;
+        relax(c, x, y, -1, 0, r);
+        relax(c, x, y, -1, -1, dg);
+        relax(c, x, y, 0, -1, r);
+        relax(c, x, y, 1, -1, dg);
+      }
+    for (int y = W - 1; y >= 0; --y)
+      for (int x = W - 1; x >= 0; --x) {
+        const int c = y * W + x;
+        relax(c, x, y, 1, 0, r);
+        relax(c, x, y, 1, 1, dg);
+        relax(c, x, y, 0, 1, r);
+        relax(c, x, y, -1, 1, dg);
+      }
+    for (int c = 0; c < N; ++c) d[c] = wall_[c] ? 0.0f : std::max(0.0f, d[c] - 0.5f * r);
   }
   prep_occ_ = &occ;
   prep_version_ = occ.version();
@@ -172,7 +202,8 @@ void GridPlanner::plan(const OccupancyMap& occ, int32_t start, const int32_t* go
       const int n = ny * W + nx;
       if (blocked_[n]) continue;
       if (h % 2 == 1 && (blocked_[y * W + nx] || blocked_[ny * W + x])) continue;
-      const float nd = d + (h % 2 == 0 ? r : diag) + (near_[n] ? wall_cost_ : 0.0f);
+      const float tight = std::max(0.0f, 1.0f - clr_[n] / clear_want_);
+      const float nd = d + (h % 2 == 0 ? r : diag) + wall_cost_ * tight;
       if (nd < dist_[n]) {
         dist_[n] = nd;
         parent_[n] = c;
@@ -212,6 +243,20 @@ bool GridPlanner::line_of_sight(Vec2 a, Vec2 b, bool avoid_near) const {
   return ok && last == end;
 }
 
+bool GridPlanner::line_clear(Vec2 a, Vec2 b, float min_clear) const {
+  bool ok = true;
+  int last = -1;
+  const Vec2 ga = g_->to_grid(a), gb = g_->to_grid(b);
+  const int end = g_->cell_of(b), start = g_->cell_of(a);
+  traverse(ga.x, ga.y, gb.x, gb.y, g_->W, [&](int c) {
+    last = c;
+    if (c == start) return true;
+    if (blocked_[c] || clr_[c] < min_clear - 1e-4f) return ok = false;
+    return true;
+  });
+  return ok && last == end;
+}
+
 PathView GridPlanner::turn_in_place(const Pose2& robot, float dyaw) {
   path_[0] = Pose2{robot.x, robot.y, robot.yaw + dyaw};
   return PathView{path_.data(), 1};
@@ -229,11 +274,18 @@ int32_t GridPlanner::corners(const Pose2& robot, int32_t goal_cell, Vec2 goal, V
   int nc = 0;
   out[nc++] = rp;
   Vec2 anchor = rp;
+  // A shortcut keeps the clearance of the grid path it replaces (up to clear_want_): it does not
+  // cut a pillar's corner closer than the MPC drives. The robot's own cell does not count.
+  float worst = clear_want_;
   for (int j = 1; j < n; ++j) {
-    if (!line_of_sight(anchor, g_->centre(chain[j]), true)) {
+    const float with_j = std::min(worst, clr_[chain[j]]);
+    if (!line_clear(anchor, g_->centre(chain[j]), with_j)) {
       if (nc >= cap - 1) return nc;  // out of room: end at the last corner (still collision-free)
       anchor = g_->centre(chain[j - 1]);
       out[nc++] = anchor;
+      worst = std::min(clear_want_, std::min(clr_[chain[j - 1]], clr_[chain[j]]));
+    } else {
+      worst = with_j;
     }
   }
   out[nc++] = goal;
@@ -263,9 +315,13 @@ PathView GridPlanner::build_path(const Pose2& robot, int32_t goal_cell, Vec2 goa
   int nc = corners(robot, goal_cell, goal, poly, corners_.size());
   if (nc == 0) return PathView{path_.data(), 0};
   nc = cut_end(poly, nc, standoff);
+  const Vec2 end = poly[nc - 1];
   return resample(robot, poly, nc, [&](int, Vec2 q, float seg_yaw) {
     const float lx = look_at.x - q.x, ly = look_at.y - q.y;
-    return std::hypot(lx, ly) > 0.2f ? std::atan2(ly, lx) : seg_yaw;
+    if (!(std::hypot(lx, ly) > 0.2f)) return seg_yaw;
+    const float want = std::atan2(ly, lx);
+    if (nc <= 1 || leader_search::dist(q, end) < 1e-3f) return want;  // turning / arrived: free
+    return seg_yaw + std::min(look_lim_, std::max(-look_lim_, wrap(want - seg_yaw)));
   });
 }
 

@@ -28,7 +28,8 @@ TEST(Occupancy, ScanRasterizesFreeAndOccupied) {
   ASSERT_TRUE(f.init(quiet_params()));
   FakeScan scan;
   scan.make(Pose2{}, {{2.1f, -3, 2.1f, 3}});
-  f.on_loss(track_at(1, 0, 1, 0), Pose2{}, &scan.view);
+  // Lost away from the probed cells (the occupancy around the loss point is cleared).
+  f.on_loss(track_at(-1.5f, 1.5f, 1, 0), Pose2{}, &scan.view);
   EXPECT_EQ(f.occ()[f.cell_of({1.0f, 0.1f})], kFree);
   EXPECT_EQ(f.occ()[f.cell_of({2.2f, 0.1f})], kOccupied);  // one hit is enough for a wall
   EXPECT_EQ(f.occ()[f.cell_of({3.5f, 0.1f})], kUnknown);   // behind the wall
@@ -38,6 +39,73 @@ TEST(Occupancy, ScanRasterizesFreeAndOccupied) {
   for (float& r : empty.ranges) r = std::numeric_limits<float>::quiet_NaN();
   f.step(Pose2{}, &empty.view, nullptr, 0, 0.1f);
   EXPECT_EQ(f.occ()[f.cell_of({2.2f, 0.1f})], kOccupied);
+}
+
+// A beam without a return (inf) is no evidence of free space by default: the scan is built from
+// obstacle points, and inf covers the blind sector behind the robot. A wall seen before survives
+// any number of such scans; with occ_free_inf the beams clear out to that range.
+TEST(Occupancy, InfBeamsDoNotClearWalls) {
+  for (const float free_inf : {0.0f, 4.0f}) {
+    Params p = quiet_params();
+    p.occ_free_inf = free_inf;
+    Rig r(p);
+    const int c = r.g.cell_of({2.2f, 0.1f});
+    const int near = r.g.cell_of({1.0f, 0.1f});
+    FakeScan wall, none;
+    wall.make(Pose2{}, {{2.1f, -3, 2.1f, 3}});
+    none.make(Pose2{}, {});  // all inf
+    for (int i = 0; i < 10; ++i) r.occ.rasterize(Pose2{}, &wall.view);
+    for (int i = 0; i < 30; ++i) r.occ.rasterize(Pose2{}, &none.view);
+    if (free_inf == 0.0f) {
+      EXPECT_TRUE(r.occ.occupied(c));
+    } else {
+      EXPECT_FALSE(r.occ.occupied(c));
+      EXPECT_EQ(r.occ.values()[near], kFree);
+      EXPECT_NE(r.occ.values()[r.g.cell_of({4.6f, 0.1f})], kFree);  // beyond occ_free_inf
+    }
+  }
+}
+
+// The leader is in the scan: while tracking its returns are not walls, and at the loss the seed
+// is not put into a footprint it left earlier.
+TEST(Occupancy, LeaderReturnsAreNoWalls) {
+  Params p = quiet_params();
+  Rig r(p);
+  FakeScan person;
+  person.make(Pose2{}, {{2.1f, -0.2f, 2.1f, 0.2f}});  // a short "wall": the leader at (2.2, 0)
+  r.occ.set_exclusion({2.2f, 0.0f}, p.leader_clear);
+  for (int i = 0; i < 5; ++i) {
+    person.view.seq = 0;
+    r.occ.rasterize(Pose2{}, &person.view);
+  }
+  EXPECT_FALSE(r.occ.occupied(r.g.cell_of({2.2f, 0.1f})));
+  EXPECT_EQ(r.occ.values()[r.g.cell_of({1.0f, 0.1f})], kFree);  // the beam is free up to it
+  r.occ.set_exclusion({}, 0.0f);
+  r.occ.rasterize(Pose2{}, &person.view, true);
+  EXPECT_TRUE(r.occ.occupied(r.g.cell_of({2.2f, 0.1f})));  // without: a hit
+  r.occ.clear_disc({2.2f, 0.0f}, p.leader_clear);
+  EXPECT_EQ(r.occ.values()[r.g.cell_of({2.2f, 0.1f})], kUnknown);
+}
+
+TEST(Occupancy, SeedAvoidsTheLeadersFootprint) {
+  SearchFilter f;
+  ASSERT_TRUE(f.init(quiet_params()));
+  FakeScan person;
+  person.make(Pose2{}, {{2.1f, -0.3f, 2.1f, 0.3f}});
+  // Tracking with the leader at (2.3, 0): its returns never become walls; at the loss the seed
+  // has mass where the leader was.
+  Observation seen;
+  seen.matched = seen.has_track = true;
+  seen.track = track_at(2.3f, 0.0f, 0.5f, 0.0f);
+  f.step(Pose2{}, &person.view, &seen, 1, 0.1f);
+  EXPECT_FALSE(f.occupancy().occupied(f.cell_of({2.25f, 0.1f})));
+  float near = 0.0f;
+  f.on_loss(seen.track, Pose2{}, nullptr);
+  std::vector<float> m(f.num_cells());
+  f.belief_marginal(m.data());
+  for (int c = 0; c < f.num_cells(); ++c)
+    if (dist(f.cell_centre(c), {2.3f, 0.0f}) < 0.8f) near += m[c];
+  EXPECT_GT(near, 0.3f);
 }
 
 // Bayesian evidence: a wall seen many times survives blind scans and a few misses (sensor noise,

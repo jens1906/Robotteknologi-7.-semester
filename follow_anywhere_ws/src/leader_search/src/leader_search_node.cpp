@@ -5,7 +5,8 @@
 //      /utlidar/robot_odom (Odometry).
 // Out: /search/path (nav_msgs/Path, odom), /search/mode (UInt8), /search/target (PointStamped,
 //      odom: where the search plan expects to see the leader, for the MPC's line-of-sight rows),
-//      debug /search/belief and /search/markers (plan candidates, look directions, FOV).
+//      debug /search/belief, /search/occupancy (the planner's walls: 100 occupied, 0 free,
+//      -1 unknown) and /search/markers (plan candidates, look directions, FOV).
 #include <ament_index_cpp/get_package_share_path.hpp>
 #include <array>
 #include <chrono>
@@ -87,11 +88,13 @@ class LeaderSearchNode : public rclcpp::Node {
     ranges_.reserve(4096);
     marginal_.resize(filter_.num_cells());
     belief_msg_.data.resize(filter_.num_cells());
+    occ_msg_.data.resize(filter_.num_cells());
 
     path_pub_ = create_publisher<Path>("/search/path", 10);
     mode_pub_ = create_publisher<std_msgs::msg::UInt8>("/search/mode", 10);
     target_pub_ = create_publisher<geometry_msgs::msg::PointStamped>("/search/target", 10);
     belief_pub_ = create_publisher<OccupancyGrid>("/search/belief", 1);
+    occ_pub_ = create_publisher<OccupancyGrid>("/search/occupancy", 1);
     marker_pub_ = create_publisher<MarkerArray>("/search/markers", 1);
     odom_sub_ = create_subscription<Odometry>(odom_topic, rclcpp::SensorDataQoS(),
                                               [this](Odometry::ConstSharedPtr m) { on_odom(*m); });
@@ -326,6 +329,13 @@ class LeaderSearchNode : public rclcpp::Node {
     for (size_t c = 0; c < marginal_.size(); ++c)
       belief_msg_.data[c] = mx > 0.0f ? int8_t(std::lround(100.0f * marginal_[c] / mx)) : 0;
     belief_pub_->publish(belief_msg_);
+
+    occ_msg_.header = belief_msg_.header;
+    occ_msg_.info = belief_msg_.info;
+    const uint8_t* occ = filter_.occ();
+    for (size_t c = 0; c < occ_msg_.data.size(); ++c)
+      occ_msg_.data[c] = occ[c] == kOccupied ? 100 : (occ[c] == kFree ? 0 : -1);
+    occ_pub_->publish(occ_msg_);
   }
 
   SearchFilter filter_;
@@ -342,14 +352,14 @@ class LeaderSearchNode : public rclcpp::Node {
   int frames_ = 0;
   float max_frame_gap_ = 0.0f;
   std::vector<float> marginal_;
-  OccupancyGrid belief_msg_;
+  OccupancyGrid belief_msg_, occ_msg_;
   double belief_period_ = 0.5;
   rclcpp::Time last_belief_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Publisher<Path>::SharedPtr path_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr mode_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr target_pub_;
-  rclcpp::Publisher<OccupancyGrid>::SharedPtr belief_pub_;
+  rclcpp::Publisher<OccupancyGrid>::SharedPtr belief_pub_, occ_pub_;
   rclcpp::Publisher<MarkerArray>::SharedPtr marker_pub_;
   rclcpp::Subscription<Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<PerceptionLeader>::SharedPtr leader_sub_;

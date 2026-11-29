@@ -86,12 +86,23 @@ ROBOT INTERFACE (what robot code sees)
   /api/sport/response         unitree_api/Response          one per request
 
   Sport API (/api/sport/request):
-    1008 Move {"x","y","z"}  clamped to 0.6 m/s, 0.4 m/s, 1.6 rad/s
+    1008 Move {"x","y","z"}
     1003 StopMove
     1005 StandDown, 1001 Damp                         lie down, Move ignored
     1004 StandUp, 1006 RecoveryStand, 1002 BalanceStand   stand
-  Motion stops if no Move arrives for 0.5 s. Speed follows the command with
-  a 0.1 s lag (response_time), like the robot.
+  Motion stops if no Move arrives for 0.5 s.
+
+  Motion response, fitted to the real Go2 (bags in RosBag/2026-11-20, refit
+  with 2dSim/tools/fit_motion.py), per axis vx / vy / wz:
+    deadband       0.04 / 0.06 / 0.04   smaller commands don't move the robot
+    velocity_gain  0.82 / 0.73 / 0.86   the robot is slower than commanded
+    max_vx/vy/wz   0.6 / 0.75 / 1.6     limit on the speed reached
+    response_time  0.14 / 0.13 / 0.03 s first-order lag
+    max_accel      2.0 / 1.6 / 1.7      m/s^2, rad/s^2
+  Replaying the bags' commands open loop, the position after 3 s is off by
+  0.05 m on average (0.18 m with the old ideal robot). For the ideal robot:
+    ros2 run go2_sim2d sim2d --ros-args -p velocity_gain:=[1.0,1.0,1.0] \
+        -p deadband:=[0.0,0.0,0.0] -p max_accel:=[0.0,0.0,0.0]
 
   TF: ros2 launch go2_bringup go2_tf.launch.py (from follow_anywhere_ws),
   same as on the robot and the Gazebo sim.
@@ -101,7 +112,7 @@ ROBOT INTERFACE (what robot code sees)
 
 
 FAKE PERCEPTION (takes the place of the perception stack)
-  /perception/leader      follow_anywhere_interfaces/PerceptionLeader         15 Hz  base_link
+  /perception/leader      follow_anywhere_interfaces/PerceptionLeader      8 / 15 Hz  base_link
   /perception/obstacles   follow_anywhere_interfaces/PerceptionObstacleArray  15 Hz  base_link
   /perception/scan        sensor_msgs/LaserScan                               15 Hz  base_link, 720 rays
 
@@ -117,7 +128,33 @@ FAKE PERCEPTION (takes the place of the perception stack)
     base_link to the leader's point; NaN while there is none), velocity (0
     when standing still) and 1-sigma uncertainties.
 
-  How it is made from ground truth (parameters in
+  Obstacle model (obstacle_model in config/perception.yaml, launch argument
+  obstacle_model:= of search_eval.launch.py, --obstacle-model of search_batch):
+  - lidar_obstacles (default): what the robot's lidar_obstacles node gives
+    navigation, mimicked in go2_sim2d/lidar_mimic.py with its pipeline and
+    parameters: a 2D L1 cloud (random bearings within +-110 deg of the front,
+    6 m), the 0.4 s hit grid, clusters, walls cut into 0.5 m pieces, the
+    camera's people fused in with their lidar point. Lidar-only pieces have
+    velocity 0, velocity_uncertainty 100, position_uncertainty 0.10 and no
+    line_of_sight_point. /perception/leader comes at camera_rate (8 Hz), the
+    obstacles and /perception/scan (built from the clusters) at 15 Hz.
+    Measured on the robot (RosBag/2026-11-20, sherch_1120_0945 and
+    Position_nav_lidar_test_1120_0909) vs this model in the search scenes:
+                                  robot           sim
+      obstacles per message       16-29           26-28
+      range                       <= 6 m          <= 6 m
+      spacing to nearest other    0.64-0.80 m     0.48 m
+      velocity / position std     100 / 0.10      100 / 0.10
+      line_of_sight_point NaN     97-99 %         100 %
+      leader rate                 5.5-10.6 Hz     8 Hz
+    Not mimicked: the IMM tracker (people the camera does not see stay
+    static pieces, as 99.8 % of the robot's obstacles are), leader_hold
+    beyond leader_hold_time, the floor fit, cloud dropouts.
+  - ideal: one exact obstacle per object in the lidar / camera fields below,
+    15 m, 360 deg (the model before; idealised, and navigation_cpp, tuned on
+    the robot, handles it badly: it sees a whole wall as one point).
+
+  How the ideal model is made from ground truth (parameters in
   src/go2_sim2d/config/perception.yaml):
   - Lidar field: 360 deg, 0.1-15 m. Camera field: +-45 deg, 0.3-8 m.
     An object is seen by a sensor if its centre or its nearest point is in
@@ -178,18 +215,39 @@ SEARCH SCENARIOS (lost-leader search, follow_anywhere_ws/docs/leader_search_spec
     ros2 run go2_sim2d search_batch --runs 50 --jobs 4     # pass-rate table
 
   One run is about a minute of real time; search_batch gives every parallel run
-  its own ROS_DOMAIN_ID. Scene paths with mode: once walk once and then stand.
+  its own ROS_DOMAIN_ID. Scene paths with mode: once walk once and then stand;
+  waits: [s, ...] makes the leader stand that long at each path point.
+
+  Hard scenes (not in the spec; pass = lost after start-up and tracking again
+  at the end of the run, provisional bar 70 %):
+    search_offices          four rooms behind 1 m doors; the leader hides in
+                            the corner of room C you cannot see from outside
+    search_offices_return   the same, waits 8 s in room A, then walks off
+                            down the corridor
+    search_s_bend_niche     two bends; the leader (0.7 m/s, faster than the
+                            Go2) waits 8 s in a niche halfway, then goes on
+    search_hide_seek        hall of pillars; waits 6 s behind one pillar,
+                            then stands behind another
+
+  Without ROS on the host: search_dev.sh runs all of it in the go2_sim2d image
+  from the current sources (built into /tmp/search_ws on first use):
+    xhost +local:docker
+    ./search_dev.sh ros2 launch go2_sim2d search_eval.launch.py \
+        world:=search_offices seed:=1 viewer:=true      # watch one run
+    ./search_dev.sh ros2 run go2_sim2d search_batch --hard --runs 10 --jobs 4
+    ./search_dev.sh                                      # shell
 
 
 TESTS
-  Geometry and fake perception (no ROS needed):
+  Geometry, fake perception and the lidar_obstacles mimic (no ROS needed):
     cd 2dSim/src/go2_sim2d && python3 -m pytest test
   In the container: cd /ros2_ws/src/go2_sim2d && python3 -m pytest test
 
 
 LIMITATIONS
   - No odometry or IMU noise unless odom_drift is set. No body motion,
-    slipping or gait.
+    slipping or gait: the real odom twist wobbles by ~0.05-0.1 with the
+    steps, the sim's is smooth.
   - Both sensors sit at base_link. The mounts in go2_mounts.yaml are not used
     for the fields.
   - No false positives, no merged or split objects. A wall is one obstacle

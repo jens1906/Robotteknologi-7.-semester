@@ -26,7 +26,10 @@ leader_search:
     occ_l_max: 3.5
     occ_l_occ: 0.5         # occupied above
     occ_l_free: -0.2       # free below (unknown between: treated as free)
-    occ_decay: 0.98        # per scan where unobserved (1 = keep forever)
+    occ_decay: 0.995       # per scan where unobserved (1 = keep forever); ~25 s at 15 Hz
+    occ_free_inf: 0.0      # [m] free space along a beam without a return (0: none; the scan is
+                           # built from obstacle points, inf = nothing reported, e.g. blind sector)
+    leader_clear: 0.6      # [m] leader returns are no walls (tracking), cleared around the loss point
     occ_ray_stride: 1      # free space traced every k-th beam (hits: all); 3 = -30% rasterize
     cam_fov: 1.52          # [rad] D455 horizontal FOV (87 deg)
     cam_range: 6.0         # [m] re-ID range, placeholder until calibrated
@@ -39,7 +42,10 @@ leader_search:
     sector_full: 1.4       # [rad] MPC sector edges
     sector_part: 2.3
     inflate_cells: 0       # planner obstacle inflation
-    wall_cost: 1.0         # [m] planner: extra cost of a cell next to a wall (soft clearance)
+    wall_cost: 4.0         # [m] planner: a cell with clearance d < clearance costs
+    clearance: 1.0         #   wall_cost * (1 - d / clearance) more; string pulling keeps the grid
+                           #   path's clearance. The MPC keeps ~0.9 m from every lidar piece
+                           #   (velocity unknown: +0.5 m): gaps < ~1.8 m and doors are a last resort
     path_spacing: 0.1      # [m] output path resampling
     tail_cut: 1.0e-6       # belief below this is 0: passes skip empty cells (0 = exact)
     standoff: 1.0          # [m] search path stops this far before the intercept
@@ -60,7 +66,9 @@ leader_search:
     opt_iters: 12          # local-search evaluations per tick (continues on the next tick)
     offset_step: 0.5       # [m] waypoint offsets tried: +-1, +-2 steps
     time_weight: 0.01      # [1/s] detection probability one second is worth
-    switch_margin: 0.02    # keep the current plan unless a new one is this much better
+    switch_margin: 0.02    # keep the current plan unless a new one is better by
+    switch_rel: 0.25       #   switch_margin + switch_rel * |J_current|
+    switch_hold: 2.0       # [s] no new switch this soon after the last one
 
     # ROS node only
     leader_topic: /perception/leader

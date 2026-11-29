@@ -44,7 +44,11 @@ class CoverageOptimizer {
  public:
   void carve(const Grid& fine, const Forecast& fc, const Params& p, Arena& a);
   void configure(const Params& p);
-  void reset() { has_prev_ = false; }
+  void reset() {
+    has_prev_ = false;
+    last_switch_t_ = kNegInf;
+    target_ = Vec2{};
+  }
 
   // The fine occupancy the camera's view is cast on (plan() sets it; set it before calling score()
   // directly).
@@ -98,7 +102,8 @@ class CoverageOptimizer {
                  SearchPlan* out) const;
   bool retime(const SearchPlan& prev, const Pose2& robot, const GridPlanner& planner,
               SearchPlan* out) const;
-  bool segment_free(const GridPlanner& planner, Vec2 a, Vec2 b) const;
+  // b on a free cell and a -> b over free cells; with clear also not next to a wall.
+  bool segment_free(const GridPlanner& planner, Vec2 a, Vec2 b, bool clear = true) const;
   bool waypoint_ok(const GridPlanner& planner, Vec2 q) const;
   void local_search(SearchPlan* best, const Pose2& robot, const GridPlanner& planner,
                     const Forecast& fc, float t_now, const Vec2* looks, int32_t n_looks);
@@ -148,8 +153,16 @@ class CoverageOptimizer {
   float amax_ = 0.0f;
   SearchPlan cand_[kMaxCand];
   int32_t n_cand_ = 0;
+  // Where the plan expects the leader when nothing with mass is in view: the forecast mass around
+  // the plan's goal at its arrival time, else that slot's peak (follows the forecast, not the
+  // goal the plan was made for).
+  Vec2 fallback_expect(const SearchPlan& plan, const Forecast& fc, float t_now) const;
   SearchPlan prev_;
   bool has_prev_ = false;
+  float last_switch_t_ = kNegInf;  // t_now of the last change of branch (switch_hold)
+  // Published target: the chosen plan's expected detection point, low-passed within a branch
+  // (it jumps between modes of the view from tick to tick), reset on a switch.
+  Vec2 target_;
 };
 
 }  // namespace leader_search
