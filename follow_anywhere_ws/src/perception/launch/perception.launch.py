@@ -71,11 +71,12 @@ def generate_launch_description():
     # base_link -> camera_link: connects the camera to the robot (the Go2 publishes no TF for it), from the params file
     camera_mount = OpaqueFunction(function=StartCameraMount)
 
-    # camera_link -> camera_color_optical_frame (standard optical rotation: z forward, x right, y down).
+    # camera_link -> camera_color_optical_frame (colour lens 59 mm right of camera_link, as the driver's TF; standard
+    # optical rotation: z forward, x right, y down).
     # Live the RealSense driver publishes it; a replayed rosbag has no TF, so it is published here instead.
     camera_optical = Node(
         package='tf2_ros', executable='static_transform_publisher', name='camera_optical_tf',
-        arguments=['--roll', '-1.5708', '--yaw', '-1.5708',
+        arguments=['--y', '-0.059', '--roll', '-1.5708', '--yaw', '-1.5708',
                    '--frame-id', 'camera_link', '--child-frame-id', 'camera_color_optical_frame'],
         condition=UnlessCondition(LaunchConfiguration('startCamera')))
 
