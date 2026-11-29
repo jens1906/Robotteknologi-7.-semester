@@ -1,7 +1,7 @@
 // lidar_graph_bag_eval: runs the lidar steps (pipeline.hpp) over a recorded bag, offline and deterministic, and
 // prints how steady the published obstacles are and how long the grid + graph step takes.
 //
-//   ros2 run lidar_graph lidar_graph_bag_eval <bag folder> [--csv file] [--ros-args -p name:=value ...]
+//   ros2 run lidar_graph lidar_graph_bag_eval <bag folder> [--csv file] [--velocity-csv file] [--ros-args -p name:=value ...]
 //
 // Reads /utlidar/robot_odom and /utlidar/cloud_base in the order they were recorded, as the node gets them. The
 // parameters are the node's (node_params.hpp); without --params-file the installed lidar_graph_params.yaml is
@@ -151,6 +151,7 @@ int main(int argc, char ** argv)
   // Own arguments before --ros-args: the bag folder and --csv file.
   std::string bagFolder;
   std::string csvPath;
+  std::string velocityCsvPath;
   std::vector<std::string> rosArguments;   // everything after --ros-args, given to the node after the default yaml
   bool hasParamsFile = false;
   bool inRosArgs = false;
@@ -163,12 +164,14 @@ int main(int argc, char ** argv)
       rosArguments.push_back(text);
     } else if (text == "--csv" && argument + 1 < argc) {
       csvPath = argv[++argument];
+    } else if (text == "--velocity-csv" && argument + 1 < argc) {
+      velocityCsvPath = argv[++argument];
     } else {
       bagFolder = text;
     }
   }
   if (bagFolder.empty()) {
-    std::fprintf(stderr, "usage: lidar_graph_bag_eval <bag folder> [--csv file] [--ros-args -p name:=value]\n");
+    std::fprintf(stderr, "usage: lidar_graph_bag_eval <bag folder> [--csv file] [--velocity-csv file] [--ros-args -p name:=value]\n");
     return 2;
   }
 
@@ -209,6 +212,12 @@ int main(int argc, char ** argv)
   lidar_graph::PoseHistory poseHistory;
   double lastOdometrySeconds = -1.0;
 
+  std::ofstream velocityCsv;
+  if (!velocityCsvPath.empty()) {
+    velocityCsv.open(velocityCsvPath);
+    velocityCsv << "seconds,trackId,isChunk,isCoasting,mode,existence,x,y,range,vx,vy,speed,sigma,leader,"
+      "cameraVx,cameraVy,cameraSigma\n";
+  }
   std::ofstream csv;
   if (!csvPath.empty()) {
     csv.open(csvPath);
@@ -281,6 +290,7 @@ int main(int argc, char ** argv)
     coveredPoints += covered;
     coveragePoints += inRange;
     // The camera's leader: is a published cluster on it, and is it still the same track?
+    int leaderTrackThisCloud = -1;
     const lidar_graph::Point2 leaderPoint{leader.closest_point.x, leader.closest_point.y};
     if (leaderArrival >= 0.0 && arrivalSeconds - leaderArrival <= LEADER_MAX_AGE &&
       leader.status == follow_anywhere_interfaces::msg::PerceptionLeader::VISIBLE &&
@@ -300,6 +310,23 @@ int main(int argc, char ** argv)
         ++leaderMatchedClouds;
         leaderSwitches += leaderTrackId >= 0 && nearestTrack != leaderTrackId ? 1 : 0;
         leaderTrackId = nearestTrack;
+        leaderTrackThisCloud = nearestTrack;
+      }
+    }
+    if (velocityCsv) {
+      for (const auto & cluster : result.steadyClusters) {
+        const bool isLeader = leaderTrackThisCloud >= 0 && cluster.trackId == leaderTrackThisCloud;
+        velocityCsv << std::fixed << cloudSeconds << ',' << cluster.trackId << ',' << cluster.isChunk << ',' <<
+          cluster.isCoasting << ',' << cluster.motionMode << ',' << cluster.existence << ',' <<
+          cluster.centroid.x << ',' << cluster.centroid.y << ',' << lidar_graph::CalculateLength(cluster.centroid) <<
+          ',' << cluster.velocity.x << ',' << cluster.velocity.y << ',' <<
+          lidar_graph::CalculateLength(cluster.velocity) << ',' << cluster.velocitySigma << ',' << isLeader << ',';
+        if (isLeader) {
+          velocityCsv << leader.velocity.x << ',' << leader.velocity.y << ',' << leader.velocity_uncertainty;
+        } else {
+          velocityCsv << ",,";
+        }
+        velocityCsv << '\n';
       }
     }
     publishedSum += static_cast<double>(result.steadyClusters.size());
