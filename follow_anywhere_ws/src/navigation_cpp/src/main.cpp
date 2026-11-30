@@ -173,6 +173,11 @@ private:
   // towards the predicted leader, which Q(1) = 0.25 (tuned for following) does
   // too weakly.
   double search_heading_weight = 2.0;
+  // [m] the search path reference runs this far ahead of the robot. Sampled from the robot at
+  // v_ref * t alone, the tracking error is so small against the input costs R and S that the
+  // optimum is ~1/3 of v_ref; with the lead the robot drives at the speed limits, as when
+  // following. Near the path end the reference clamps to the end, so it still stops there.
+  double search_lead = 0.8;
   rclcpp::Time leader_stamp;
 
   Command cmd;
@@ -246,6 +251,7 @@ public:
     search_ref.arc.reserve(1024);
     search_heading_weight =
         declare_parameter("search_heading_weight", search_heading_weight);
+    search_lead = declare_parameter("search_lead", search_lead);
     const double rate = declare_parameter("rate", 15.0);
     dt = 1.0 / rate;
     timer = create_wall_timer(duration<double>(dt),
@@ -614,11 +620,12 @@ public:
           use_leader ? Q(1) : (use_search ? search_heading_weight : 0.0);
       double leader_cost = 0.0, leader_heading = 0.0;
       // SEARCH / GIVE_UP: 2-D tracking of the search path, P += Qp*I and
-      // q -= Qp*r_k with r_k at arc length v_ref*dt*(k+1), Qp = Q(0).
+      // q -= Qp*r_k with r_k at arc length search_lead + v_ref*dt*(k+1), Qp = Q(0).
       double Qp = 0.0;
       Eigen::Vector2d r_xy = Eigen::Vector2d::Zero();
       if (use_search) {
-        const Eigen::Vector3d r_k = sample_search_ref(v_ref * dt * (k + 1));
+        const Eigen::Vector3d r_k =
+            sample_search_ref(search_lead + v_ref * dt * (k + 1));
         Qp = Q(0);
         r_xy = r_k.head<2>();
         leader_heading = t + std::remainder(r_k(2) - t, 2.0 * M_PI);

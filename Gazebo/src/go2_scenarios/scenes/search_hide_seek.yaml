@@ -1,0 +1,39 @@
+# Search (hard): a hall with a 4 x 3 grid of 1.2 m pillars. The leader steps behind a pillar
+# and waits there 6 s, then moves on and stands behind another pillar, out of sight of the
+# way the Go2 comes. A search that circles the wrong side of a pillar never sees it.
+#
+#  y=7   +------------------------------------------+
+#        |      []        []        []        []    |   [] pillars at x 5, 8, 11, 14
+#        |                                          |      and y -3, 0, 3
+#  Go2 > |      []  L1    []        []        []    |   L1: waits 6 s at (6.1, 0.1)
+#        |                                          |
+#        |      []        []        [] L2     []    |   L2: stays at (12.0, -3.0)
+#  y=-7  +------------------------------------------+
+#       x=-1.5                                     17
+
+static:
+  - {type: wall, name: hall_south, from: [-1.5, -7], to: [17, -7], height: 2.5}
+  - {type: wall, name: hall_east, from: [17, -7], to: [17, 7], height: 2.5}
+  - {type: wall, name: hall_north, from: [17, 7], to: [-1.5, 7], height: 2.5}
+  - {type: wall, name: hall_west, from: [-1.5, 7], to: [-1.5, -7], height: 2.5}
+  - {type: box, name: pillar_5_m3, pose: [5, -3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_5_0, pose: [5, 0, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_5_3, pose: [5, 3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_8_m3, pose: [8, -3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_8_0, pose: [8, 0, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_8_3, pose: [8, 3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_11_m3, pose: [11, -3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_11_0, pose: [11, 0, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_11_3, pose: [11, 3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_14_m3, pose: [14, -3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_14_0, pose: [14, 0, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+  - {type: box, name: pillar_14_3, pose: [14, 3, 0], size: [1.2, 1.2, 2.5], color: [0.55, 0.55, 0.6]}
+
+people:
+  - name: leader
+    path: [[1.5, 0.8], [5.0, 1.6], [6.1, 1.1], [6.1, 0.1], [7.9, -1.5], [11.0, -1.5], [12.0, -2.0],
+           [12.0, -3.0]]
+    waits: [0, 0, 0, 6]
+    mode: once
+    speed: 0.55
+    start_delay: 15

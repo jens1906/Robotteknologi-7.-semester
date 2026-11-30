@@ -1,0 +1,42 @@
+# Search (hard): corridor with four rooms behind 1 m doors, two on each side. The leader
+# walks past three doors, turns into room C and stands in the corner that cannot be seen
+# from the corridor or the doorway's axis. The Go2 has to pick the right room and look in.
+#
+#                 +--- A ---+     +--- C ---+
+#                 |         |     | L       |   L: leader hides at (12.1, 4.7)
+#  y=1.3  +-------+ ==      +-----+      == +----------+     == doors, 1 m
+#  Go2 >  |  leader ->                                 |
+#  y=-1.3 +-------------+ == +-----+ == +--------------+
+#                       |    B     |    D     |
+#        x=-2    4.5  7.5     11.5 13.5    17.5       20
+
+static:
+  # Corridor, with door gaps (A at x 4.8-5.8, C at 14.1-15.1 north; B 10.3-11.3, D 13.7-14.7 south).
+  - {type: wall, name: corridor_north_1, from: [-2, 1.3], to: [4.8, 1.3], height: 2.5}
+  - {type: wall, name: corridor_north_2, from: [5.8, 1.3], to: [14.1, 1.3], height: 2.5}
+  - {type: wall, name: corridor_north_3, from: [15.1, 1.3], to: [20, 1.3], height: 2.5}
+  - {type: wall, name: corridor_south_1, from: [-2, -1.3], to: [10.3, -1.3], height: 2.5}
+  - {type: wall, name: corridor_south_2, from: [11.3, -1.3], to: [13.7, -1.3], height: 2.5}
+  - {type: wall, name: corridor_south_3, from: [14.7, -1.3], to: [20, -1.3], height: 2.5}
+  - {type: wall, name: corridor_west, from: [-2, -1.3], to: [-2, 1.3], height: 2.5}
+  - {type: wall, name: corridor_east, from: [20, -1.3], to: [20, 1.3], height: 2.5}
+  # Rooms, 4 x 4 m.
+  - {type: wall, name: room_a_west, from: [4.5, 1.3], to: [4.5, 5.3], height: 2.5}
+  - {type: wall, name: room_a_east, from: [8.5, 1.3], to: [8.5, 5.3], height: 2.5}
+  - {type: wall, name: room_a_north, from: [4.5, 5.3], to: [8.5, 5.3], height: 2.5}
+  - {type: wall, name: room_b_west, from: [7.5, -1.3], to: [7.5, -5.3], height: 2.5}
+  - {type: wall, name: room_b_east, from: [11.5, -1.3], to: [11.5, -5.3], height: 2.5}
+  - {type: wall, name: room_b_south, from: [7.5, -5.3], to: [11.5, -5.3], height: 2.5}
+  - {type: wall, name: room_c_west, from: [11.5, 1.3], to: [11.5, 5.3], height: 2.5}
+  - {type: wall, name: room_c_east, from: [15.5, 1.3], to: [15.5, 5.3], height: 2.5}
+  - {type: wall, name: room_c_north, from: [11.5, 5.3], to: [15.5, 5.3], height: 2.5}
+  - {type: wall, name: room_d_west, from: [13.5, -1.3], to: [13.5, -5.3], height: 2.5}
+  - {type: wall, name: room_d_east, from: [17.5, -1.3], to: [17.5, -5.3], height: 2.5}
+  - {type: wall, name: room_d_south, from: [13.5, -5.3], to: [17.5, -5.3], height: 2.5}
+
+people:
+  - name: leader
+    path: [[1.5, 0], [14.6, 0], [14.6, 2.6], [12.1, 4.7]]
+    mode: once
+    speed: 0.6
+    start_delay: 15

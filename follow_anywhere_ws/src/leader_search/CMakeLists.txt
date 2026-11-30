@@ -8,8 +8,12 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 add_compile_options(-Wall -Wextra)
 
-find_package(ament_cmake REQUIRED)
-find_package(yaml_cpp_vendor REQUIRED)
+# Without ament (plain `cmake -S . -B build`) only the ROS-free core, its tests and the bench are
+# built: `cmake --build build && ctest --test-dir build`.
+find_package(ament_cmake QUIET)
+if(ament_cmake_FOUND)
+  find_package(yaml_cpp_vendor REQUIRED)
+endif()
 find_package(yaml-cpp REQUIRED)
 if(TARGET yaml-cpp::yaml-cpp)
   set(YAML_TARGET yaml-cpp::yaml-cpp)
@@ -18,11 +22,32 @@ else()
 endif()
 
 # Core: plain C++17, no ROS (spec: Code layout).
-add_library(leader_search_core STATIC src/search_filter.cpp)
+add_library(leader_search_core STATIC
+  src/params.cpp src/grid.cpp src/occupancy.cpp src/sensor.cpp src/belief.cpp src/planner.cpp
+  src/forecast.cpp src/coverage.cpp src/mode.cpp src/search_filter.cpp)
 target_include_directories(leader_search_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(leader_search_core PUBLIC ${YAML_TARGET})
 set_target_properties(leader_search_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_executable(bench_step test/bench_step.cpp)
+target_link_libraries(bench_step leader_search_core)
+add_executable(scenario_eval test/scenario_eval.cpp)
+target_link_libraries(scenario_eval leader_search_core)
+
+set(LEADER_SEARCH_TESTS test/alloc_hook.cpp test/test_setup.cpp test/test_occupancy.cpp
+  test/test_belief.cpp test/test_forecast.cpp test/test_coverage.cpp test/test_mode.cpp)
+
+if(NOT ament_cmake_FOUND)
+  enable_testing()
+  find_package(GTest REQUIRED)
+  add_executable(test_search_filter ${LEADER_SEARCH_TESTS})
+  target_link_libraries(test_search_filter leader_search_core GTest::gtest GTest::gtest_main)
+  target_compile_definitions(test_search_filter PRIVATE
+    LEADER_SEARCH_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config/leader_search.yaml")
+  add_test(NAME test_search_filter COMMAND test_search_filter)
+  return()
+endif()
 
 # ROS node (thin wrapper), as a component and an executable.
 find_package(rclcpp REQUIRED)
@@ -51,13 +76,11 @@ target_link_libraries(calibrate_pd rclcpp::rclcpp rosbag2_cpp::rosbag2_cpp
   ${follow_anywhere_interfaces_TARGETS} ${nav_msgs_TARGETS} ${sensor_msgs_TARGETS})
 install(TARGETS calibrate_pd DESTINATION lib/${PROJECT_NAME})
 
-add_executable(bench_step test/bench_step.cpp)
-target_link_libraries(bench_step leader_search_core)
-install(TARGETS bench_step DESTINATION lib/${PROJECT_NAME})
+install(TARGETS bench_step scenario_eval DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_search_filter test/test_search_filter.cpp)
+  ament_add_gtest(test_search_filter ${LEADER_SEARCH_TESTS})
   target_link_libraries(test_search_filter leader_search_core)
   target_compile_definitions(test_search_filter PRIVATE
     LEADER_SEARCH_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config/leader_search.yaml")
