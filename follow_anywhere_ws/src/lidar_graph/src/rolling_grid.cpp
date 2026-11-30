@@ -39,6 +39,7 @@ RollingBitGrid::RollingBitGrid(RollingGridParams gridParams)
   offsetY = std::make_unique<std::uint8_t[]>(cellCount);
   unseen = std::make_unique<std::uint8_t[]>(cellCount);
   inView = std::make_unique<std::uint8_t[]>(cellCount);
+  inBlindZone = std::make_unique<std::uint8_t[]>(cellCount);
   hitNow = std::make_unique<std::uint8_t[]>(cellCount);
   sumIndex = std::make_unique<std::uint16_t[]>(cellCount);
   sums = std::make_unique<CellSum[]>(static_cast<std::size_t>(params.maxCellsPerCloud));
@@ -52,7 +53,7 @@ RollingBitGrid::RollingBitGrid(RollingGridParams gridParams)
 std::size_t RollingBitGrid::CalculateMemoryBytes() const
 {
   const auto cellCount = static_cast<std::size_t>(size) * static_cast<std::size_t>(size);
-  const std::size_t perCell = sizeof(HitBits) + 7 * sizeof(std::uint8_t) + sizeof(std::uint16_t);
+  const std::size_t perCell = sizeof(HitBits) + 8 * sizeof(std::uint8_t) + sizeof(std::uint16_t);
   return cellCount * perCell + static_cast<std::size_t>(params.maxCellsPerCloud) * sizeof(CellSum) +
          static_cast<std::size_t>(size) * wordsPerRow * sizeof(std::uint64_t) + size * sizeof(float);
 }
@@ -72,6 +73,7 @@ void RollingBitGrid::Clear()
   for (std::size_t slot = 0; slot < cellCount; ++slot) {
     ClearSlot(slot);
     inView[slot] = 0;
+    inBlindZone[slot] = 0;
     hitNow[slot] = 0;
     sumIndex[slot] = 0;
     aliveSlot[slot] = 0;
@@ -138,6 +140,7 @@ void RollingBitGrid::BuildViewMask(const Pose2 & robot)
     const std::int64_t row = originY + ((slotY - originY) & mask);
     const auto offsetRow = static_cast<float>((static_cast<double>(row) + 0.5) * params.cellSize - robot.y);
     std::uint8_t * viewRow = inView.get() + static_cast<std::size_t>(slotY) * static_cast<std::size_t>(size);
+    std::uint8_t * blindRow = inBlindZone.get() + static_cast<std::size_t>(slotY) * static_cast<std::size_t>(size);
     const float * columns = columnOffset.get();
     for (int slotX = 0; slotX < size; ++slotX) {
       const float offsetColumn = columns[slotX];
@@ -147,6 +150,7 @@ void RollingBitGrid::BuildViewMask(const Pose2 & robot)
       const bool inBody = (baseX > bodyMinX) & (baseX < bodyMaxX) & (baseY > bodyMinY) & (baseY < bodyMaxY);
       const bool inRange = (distanceSquared >= rangeMinSquared) & (distanceSquared <= rangeMaxSquared);
       viewRow[slotX] = static_cast<std::uint8_t>(inRange & !inBody);
+      blindRow[slotX] = static_cast<std::uint8_t>((distanceSquared < rangeMinSquared) & !inBody);
     }
   }
 }
@@ -246,14 +250,17 @@ void RollingBitGrid::Update(const std::vector<Point2> & odomPoints, const Pose2 
 
 // aliveSlot per slot, then packed into the window-order bitmap the object graph reads. A dead cell loses its wall
 // mark (when it comes back it starts as part of whatever node it joins).
-// Only visible cells can be alive: the graph never sees cells outside rangeMin..rangeMax.
+// Visible cells and blind-zone cells (inside rangeMin, outside the body box) can be alive; the body box and beyond
+// rangeMax never (an obstacle inside the robot is a ghost: feet or cells it walked onto).
+// A blind-zone cell is not aged, so it keeps the verdict it had when it left the view (a wall right next to the
+// robot stays) until maxUnseenClouds drops its history.
 void RollingBitGrid::Judge(const RollingGridParams & judgeParams)
 {
   const auto cellCount = static_cast<std::size_t>(size) * static_cast<std::size_t>(size);
   aliveCount = 0;
   for (std::size_t slot = 0; slot < cellCount; ++slot) {
     const HitBits bits = history[slot];
-    const bool alive = bits != 0 && inView[slot] && IsCellAlive(bits, judgeParams);
+    const bool alive = bits != 0 && (inView[slot] | inBlindZone[slot]) && IsCellAlive(bits, judgeParams);
     aliveSlot[slot] = alive;
     wallMark[slot] = alive ? wallMark[slot] : std::uint8_t{0};
     aliveCount += alive ? 1 : 0;

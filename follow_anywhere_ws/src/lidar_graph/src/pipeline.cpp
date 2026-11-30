@@ -29,15 +29,13 @@ ObstaclePipeline::ObstaclePipeline(PipelineParams pipelineParams)
 : params(CompleteParams(pipelineParams)),
   cloudGate(params.gate),
   grid(params.grid),
-  graph(params.graph),
-  tracker(params.tracker)
+  graph(params.graph)
 {
 }
 
 void ObstaclePipeline::Reset()
 {
   grid.Clear();
-  tracker.Reset();
   cloudGate.Reset();
   lastSeconds = -1.0;
 }
@@ -79,9 +77,11 @@ PipelineResult ObstaclePipeline::Process(const std::vector<Point3> & cloudPoints
   result.walls = ConvertSegmentsToBase(graph, robot);
   result.mapSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - mapStart).count();
 
-  // Tracks, and what is steady enough to publish.
-  tracker.Update(clusters, robot, robotPose.has_value(), cloudSeconds);
-  result.steadyClusters = tracker.FindPublishable(clusters, robot, cloudSeconds);
+  // No tracking: every cluster is published as seen, standing still.
+  for (auto & cluster : clusters) {
+    cluster.velocitySigma = params.tracker.staticVelocitySigma;
+  }
+  result.steadyClusters = clusters;
   result.clusters = std::move(clusters);
   result.obstaclePointList = std::move(obstaclePoints);
   return result;

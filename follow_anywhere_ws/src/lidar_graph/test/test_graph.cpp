@@ -165,6 +165,26 @@ TEST(RollingBitGrid, CellsOutOfViewTooLongAreForgotten)
   EXPECT_FALSE(IsAlive(grid, point));
 }
 
+TEST(RollingBitGrid, CellsInBlindZoneStayAlive)
+{
+  const Point2 point = CellCentre(20, 0);
+  RollingBitGrid grid;
+  Feed(grid, {point}, Pose2{}, 3);
+  Feed(grid, {}, Pose2{2.05, -0.25, 0.0}, 20);   // 0.3 m beside the robot: blind, an aged cell would be gone after 5
+  EXPECT_TRUE(IsAlive(grid, point));
+  Feed(grid, {}, Pose2{2.05, -0.25, 0.0}, 56);   // 76 clouds out of view > maxUnseenClouds 75
+  EXPECT_FALSE(IsAlive(grid, point));
+}
+
+TEST(RollingBitGrid, CellsInBodyBoxAreNeverAlive)
+{
+  const Point2 point = CellCentre(20, 0);
+  RollingBitGrid grid;
+  Feed(grid, {point}, Pose2{}, 3);
+  Feed(grid, {}, Pose2{2.0, 0.0, 0.0}, 1);
+  EXPECT_FALSE(IsAlive(grid, point));
+}
+
 TEST(RollingBitGrid, MemoryIsConstant)
 {
   RollingBitGrid grid;
@@ -374,5 +394,6 @@ TEST(ObstaclePipeline, PoleBecomesSteadyCluster)
   ASSERT_EQ(result.steadyClusters.size(), 1u);
   EXPECT_NEAR(result.steadyClusters[0].centroid.x, 1.92, 0.08);
   EXPECT_NEAR(result.steadyClusters[0].centroid.y, 0.0, 0.08);
-  EXPECT_GE(result.steadyClusters[0].trackId, 0);
+  EXPECT_EQ(result.steadyClusters[0].velocity.x, 0.0);
+  EXPECT_EQ(result.steadyClusters[0].velocity.y, 0.0);
 }

@@ -14,7 +14,8 @@
 // Every cell keeps a HitBits word: bit 0 = hit by the newest cloud, bit 1 = the cloud before, ... (32 clouds,
 // ~2.1 s at the L1's 15 Hz). Each cloud shifts the word by one and ORs in whether this cloud hit the cell. Cells
 // the lidar cannot see (inside rangeMin or the robot's body box, beyond rangeMax) are not shifted: a "miss" there is
-// no evidence. Such a cell is forgotten after maxUnseenClouds clouds out of view.
+// no evidence. Such a cell is forgotten after maxUnseenClouds clouds out of view. In the blind zone (inside rangeMin,
+// outside the body box) a cell keeps its alive verdict meanwhile: it is the only memory of a wall next to the robot.
 //
 // When is a cell occupied ("alive")? From the pattern of its hits alone:
 //   count    = hits in the last historyWindow clouds (popcount)
@@ -64,7 +65,8 @@ struct RollingGridParams
   int maxUnseenClouds = 75;     // clouds out of view after which a cell's history is dropped (~5 s)
   int maxCellsPerCloud = 4096;  // cells one cloud can hit; more are ignored (fixed scratch; the L1 has ~1400 points)
 
-  // The lidar's view (set from the filter's parameters): cells outside it are not aged and never alive.
+  // The lidar's view (set from the filter's parameters): cells outside it are not aged, and alive only in the blind
+  // zone (inside rangeMin, outside the body box).
   double rangeMin = 0.35;
   double rangeMax = 6.0;
   Point2 bodyMin{-0.45, -0.2};
@@ -143,6 +145,7 @@ private:
   std::unique_ptr<std::uint8_t[]> offsetY;
   std::unique_ptr<std::uint8_t[]> unseen;    // clouds in a row out of view (saturating)
   std::unique_ptr<std::uint8_t[]> inView;    // scratch: 1 = visible this cloud
+  std::unique_ptr<std::uint8_t[]> inBlindZone;   // scratch: 1 = inside rangeMin, outside the body box this cloud
   std::unique_ptr<std::uint8_t[]> hitNow;    // scratch: 1 = hit by this cloud
   std::unique_ptr<std::uint16_t[]> sumIndex; // scratch: index into sums + 1 (0 = not hit by this cloud)
   std::unique_ptr<CellSum[]> sums;           // scratch: the hit cells of this cloud

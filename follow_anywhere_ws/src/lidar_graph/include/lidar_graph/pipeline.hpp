@@ -1,8 +1,9 @@
-// The lidar part of one cloud, from raw points to the steady (tracked, published) clusters. No ROS.
+// The lidar part of one cloud, from raw points to the published clusters. No ROS.
 //
 // Shared by lidar_graph_node and the offline bag evaluator (tools/bag_eval.cpp), so both run exactly the same
 // steps:
-//   cloud gate -> floor fit + filter -> RollingBitGrid (memory) -> ObjectGraph (objects, walls) -> tracker
+//   cloud gate -> floor fit + filter -> RollingBitGrid (memory) -> ObjectGraph (objects, walls) -> clusters
+// No tracking: every cluster is published as this cloud sees it, standing still (only perception gives velocities).
 #pragma once
 
 #include <cstddef>
@@ -37,8 +38,8 @@ struct PipelineResult
   std::size_t obstaclePoints = 0;
   std::vector<Point2> obstaclePointList;   // this cloud's obstacle points, base_link (for evaluation)
   std::size_t occupied = 0;             // alive grid cells
-  std::vector<Cluster> clusters;        // this cloud's clusters after the tracker (may be merged)
-  std::vector<Cluster> steadyClusters;  // what to publish (confirmed + coasting), base_link
+  std::vector<Cluster> clusters;        // this cloud's clusters
+  std::vector<Cluster> steadyClusters;  // what to publish (the same clusters), base_link
   std::vector<WallLine> walls;          // wall segments, base_link
   double mapSeconds = 0.0;              // wall-clock time of the grid + graph step
 };
@@ -64,7 +65,6 @@ private:
   GroundEstimator groundEstimator;
   RollingBitGrid grid;
   ObjectGraph graph;
-  ClusterTracker tracker;
   double lastSeconds = -1.0;
 };
 
