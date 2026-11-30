@@ -6,9 +6,11 @@ To include:
   + depth z -> point in the camera optical frame.
 - Camera optical frame -> base_link with the mounting transform (TransformStamped looked up by
   perception_node, applied with tf2_geometry_msgs).
-- A person's depth: median of small patches around the visible torso keypoints (shoulders, hips), not the
-  box centre (that often hits the background). Fallback: the middle strip of the box (partly hidden
-  person). Ignore 0 / out-of-range depth (depthMin..depthMax); no usable depth, or less than
+- A person's depth: median of small patches around both shoulders when they agree (within
+  SHOULDER_AGREEMENT_METERS), not the box centre (that often hits the background), and not the hips first (hidden
+  hips are still placed by the pose model and their patches hit whatever hides them, e.g. a box in front: the
+  position jumped and the leader was dropped). Shoulders missing or disagreeing (side view, one patch off the body):
+  shoulders + hips, then the middle strip of the box (partly hidden person). Ignore 0 / out-of-range depth (depthMin..depthMax); no usable depth, or less than
   minimumValidDepthShare of the sampled pixels usable (person closer than depthMin) -> position_valid = false.
 - Size (width, height) from the box and the depth; uncertainty from the spread of the depth samples.
 - Horizontal distance of the leader for the debug frame.
@@ -35,6 +37,8 @@ COORDINATE_SETTING_DEFAULTS = {
 
 # Depth image
 DEPTH_SCALES = {'16UC1': 0.001, 'mono16': 0.001, '32FC1': 1.0}
+SHOULDER_KEYPOINTS = (LEFT_SHOULDER, RIGHT_SHOULDER)
+SHOULDER_AGREEMENT_METERS = 0.3
 TORSO_KEYPOINTS = (LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP)
 
 # Fallback strip of the box (shares of its width and height)
@@ -85,21 +89,11 @@ def PlacePerson(person, depthMeters, cameraModel, opticalToBaseTransform, settin
 
 
 def MeasurePersonDepth(person, depthMeters, settings):
-    keypointDepths = []
-    keypointXs = []
-    keypointYs = []
-    sampledPixelCount = 0
-    for keypointIndex in TORSO_KEYPOINTS:
-        keypointX, keypointY, keypointConfidence = person.bodyKeypoints[keypointIndex]
-        if keypointConfidence < settings.keypointConfidence:
-            continue
-        patch = CutPatch(depthMeters, keypointX, keypointY, settings.depthPatchPixels)
-        sampledPixelCount += patch.size
-        patchDepths = KeepValidDepths(patch, settings)
-        if patchDepths.size:
-            keypointDepths.append(patchDepths)
-            keypointXs.append(keypointX)
-            keypointYs.append(keypointY)
+    keypointDepths, keypointXs, keypointYs, sampledPixelCount = SampleKeypointDepths(person, depthMeters,
+                                                                                     SHOULDER_KEYPOINTS, settings)
+    if not AreShouldersAgreeing(keypointDepths, settings):
+        keypointDepths, keypointXs, keypointYs, sampledPixelCount = SampleKeypointDepths(person, depthMeters,
+                                                                                         TORSO_KEYPOINTS, settings)
     depthSamples = np.concatenate(keypointDepths) if keypointDepths else np.zeros(0, np.float32)
     if depthSamples.size >= settings.minimumDepthSamples:
         pixelX, pixelY = float(np.mean(keypointXs)), float(np.mean(keypointYs))
@@ -116,6 +110,33 @@ def MeasurePersonDepth(person, depthMeters, settings):
     depth = float(np.median(depthSamples))
     spread = MEDIAN_DEVIATION_TO_SIGMA * float(np.median(np.abs(depthSamples - depth)))
     return pixelX, pixelY, depth, spread
+
+
+def SampleKeypointDepths(person, depthMeters, keypointIndices, settings):
+    keypointDepths = []
+    keypointXs = []
+    keypointYs = []
+    sampledPixelCount = 0
+    for keypointIndex in keypointIndices:
+        keypointX, keypointY, keypointConfidence = person.bodyKeypoints[keypointIndex]
+        if keypointConfidence < settings.keypointConfidence:
+            continue
+        patch = CutPatch(depthMeters, keypointX, keypointY, settings.depthPatchPixels)
+        sampledPixelCount += patch.size
+        patchDepths = KeepValidDepths(patch, settings)
+        if patchDepths.size:
+            keypointDepths.append(patchDepths)
+            keypointXs.append(keypointX)
+            keypointYs.append(keypointY)
+    return keypointDepths, keypointXs, keypointYs, sampledPixelCount
+
+
+def AreShouldersAgreeing(shoulderDepths, settings):
+    if len(shoulderDepths) != len(SHOULDER_KEYPOINTS):
+        return False
+    if sum(patchDepths.size for patchDepths in shoulderDepths) < settings.minimumDepthSamples:
+        return False
+    return abs(float(np.median(shoulderDepths[0])) - float(np.median(shoulderDepths[1]))) <= SHOULDER_AGREEMENT_METERS
 
 
 def CutPatch(depthMeters, centerX, centerY, patchPixels):
