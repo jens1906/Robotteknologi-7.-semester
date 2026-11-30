@@ -944,10 +944,6 @@ std::vector<Cluster> ClusterTracker::FindPublishable(const std::vector<Cluster> 
     coastingCluster.isCoasting = true;
     coastingCluster.trackId = track.id;
     coastingCluster.points = FindTrackPointsNow(track, robot);
-    std::erase_if(coastingCluster.points, [this](const Point2 & point) {return CalculateLength(point) < params.rangeMin;});
-    if (coastingCluster.points.empty()) {
-      continue;
-    }
     FinalizeCluster(coastingCluster);
     coastingCluster.velocity = robot.RotateToBase(track.motion);
     coastingCluster.velocitySigma = track.publishedSigma;
