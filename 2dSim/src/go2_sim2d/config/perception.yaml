@@ -3,9 +3,17 @@
 # For every node (/**): the viewer draws the sensor fields from it too.
 /**:
   ros__parameters:
-    rate: 15.0                  # Hz, /perception/leader + /perception/obstacles
-    scan_rate: 15.0             # Hz, /perception/scan
+    # lidar_obstacles: what the robot's lidar_obstacles node publishes (go2_sim2d/lidar_mimic.py,
+    # measured from RosBag/2026-11-20): obstacles from a mimicked L1 cloud, 6 m, +-110 deg, walls
+    # as 0.5 m pieces, the camera's people fused in; leader at camera_rate; scan from the clusters.
+    # ideal: one exact obstacle per object in the lidar / camera fields below (the old model).
+    obstacle_model: lidar_obstacles
+    rate: 15.0                  # Hz, lidar clouds (obstacles, scan); ideal: also the leader
+    camera_rate: 8.0            # Hz, camera frames: /perception/leader (bags: 5.5-10.6 Hz)
+    scan_rate: 15.0             # Hz, /perception/scan of the ideal model
     seed: -1                    # >= 0 for repeatable noise
+    # The mimic's own parameters (lidar_mimic.LidarMimicParams) can be set as mimic_<name>,
+    # e.g. mimic_rays, mimic_range_max, mimic_chunk_size, mimic_static_velocity_sigma.
 
     # Lidar field (Unitree L1): all around, geometry only. Specs: 360 x 90 deg
     # dome, 30 m (90 % reflectivity) / 15 m (10 %), +-2 cm. Mount and leg

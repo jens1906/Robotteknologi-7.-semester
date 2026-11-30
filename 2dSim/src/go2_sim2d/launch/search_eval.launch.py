@@ -6,6 +6,7 @@ Needs follow_anywhere_ws (leader_search, navigation_cpp) sourced as well as this
 
   ros2 launch go2_sim2d search_eval.launch.py world:=search_side_door seed:=3
   ros2 launch go2_sim2d search_eval.launch.py world:=search_corridor viewer:=true belief_rate_hz:=10.0
+  ros2 launch go2_sim2d search_eval.launch.py world:=search_offices obstacle_model:=ideal   # old obstacles
   ros2 run go2_sim2d search_batch --runs 50 --jobs 4     # all scenes, pass-rate table
 """
 
@@ -40,11 +41,15 @@ def generate_launch_description():
         DeclareLaunchArgument('viewer', default_value='false'),
         DeclareLaunchArgument('belief_rate_hz', default_value='2.0'),
         DeclareLaunchArgument('perception_rate', default_value='15.0'),
+        # lidar_obstacles: what the robot's lidar_obstacles publishes (walls in pieces, 6 m, ...);
+        # ideal: one exact obstacle per object (the old model).
+        DeclareLaunchArgument('obstacle_model', default_value='lidar_obstacles'),
         Node(package='go2_sim2d', executable='sim2d', name='sim2d', output='log',
              parameters=[{'world': world}]),
         Node(package='go2_sim2d', executable='fake_perception', name='fake_perception',
              output='log', parameters=[perception, {
                  'world': world, 'seed': seed, 'leader_always_obstacle': True,
+                 'obstacle_model': LaunchConfiguration('obstacle_model'),
                  'rate': ParameterValue(LaunchConfiguration('perception_rate'),
                                         value_type=float)}]),
         Node(package='go2_sim2d', executable='viewer', name='sim2d_viewer', output='log',

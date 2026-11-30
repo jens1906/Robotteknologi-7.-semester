@@ -37,6 +37,7 @@ from visualization_msgs.msg import MarkerArray
 from go2_sim2d.common import yaw_of
 from go2_sim2d.geometry import Circle
 from go2_sim2d.perception import Params, lidar_limit
+from go2_sim2d.lidar_mimic import LidarMimicParams
 from go2_sim2d.world import PERSON_RADIUS, World
 
 PERCEIVED_LEADER_COLOR = (230, 40, 160)
@@ -68,6 +69,11 @@ class ViewerNode(Node):
                      'lidar_tilt_deg', 'lidar_clear_fov_deg', 'camera_fov_deg',
                      'camera_range_max'):
             self.declare_parameter(name, getattr(defaults, name))
+        # With the lidar_obstacles mimic, obstacles come from its narrower field (lidar_mimic.py).
+        mimic = LidarMimicParams()
+        self.declare_parameter('obstacle_model', 'lidar_obstacles')
+        self.declare_parameter('mimic_fov_deg', mimic.fov_deg)
+        self.declare_parameter('mimic_range_max', mimic.range_max)
         self.world = World(self.get_parameter('world').value)
         self.lock = threading.Lock()
         self.robot = None
@@ -388,6 +394,14 @@ class MainWindow(QtWidgets.QMainWindow):
             arc = np.column_stack((x + r * np.cos(a), y + r * np.sin(a)))
             return arc if fov_deg >= 360 else np.vstack(([(x, y)], arc, [(x, y)]))
 
+        if p('obstacle_model').value == 'lidar_obstacles':
+            # The mimic's obstacle field: from base_link, +-fov/2, range_max (no leg sector).
+            field = wedge(p('mimic_fov_deg').value, p('mimic_range_max').value)
+            self.lidar_field.setData(field[:, 0], field[:, 1])
+            self.lidar_clear.setData([], [])
+            self.camera_field.setPolygon(_polygon(
+                wedge(p('camera_fov_deg').value, p('camera_range_max').value)))
+            return
         # Lidar: reach per bearing from the sensor, and the edges of the leg-free sector.
         lp = Params(**{n: p(n).value for n in (
             'lidar_fov_deg', 'lidar_range_max', 'lidar_x', 'lidar_height', 'lidar_tilt_deg')})
