@@ -3,7 +3,8 @@
 To include:
 - psutil: CPU (mean and per core), RAM, swap, disk read/write and free space, network (loopback apart), and the CPU
   (% of one core) and resident memory of the pipeline's nodes, found by their executable name.
-- tegrastats (Jetson only, read in a background thread): GPU load, CPU / GPU / junction temperature, total power.
+- tegrastats (Jetson only, read in a background thread at the sample rate): GPU load, CPU / GPU / junction
+  temperature, total power.
   Without tegrastats those values are NaN.
 - Rates (CPU %, MB/s) cover the time since the previous sample.
 """
@@ -30,12 +31,14 @@ WATCHED_NODES = {
 
 # tegrastats
 TEGRASTATS_COMMAND = 'tegrastats'
-TEGRASTATS_INTERVAL_MS = '1000'
 GPU_PATTERN = re.compile(r'GR3D_FREQ (\d+)%')
 CPU_TEMPERATURE_PATTERN = re.compile(r'\bcpu@([\d.]+)C')
 GPU_TEMPERATURE_PATTERN = re.compile(r'\bgpu@([\d.]+)C')
 JUNCTION_TEMPERATURE_PATTERN = re.compile(r'\btj@([\d.]+)C')
 POWER_PATTERN = re.compile(r'VDD_IN (\d+)mW')
+
+# Node search
+NODE_SEARCH_PERIOD = 2.0
 
 # Units and file systems
 BYTES_PER_MB = 1e6
@@ -73,16 +76,17 @@ class SystemSample:
 
 
 class SystemUsageSampler:
-    def __init__(self):
+    def __init__(self, sampleRate):
         self.tegrastatsLine = ''
         self.tegrastatsProcess = None
         self.processesByNode = {}
+        self.searchSecondsByNode = {}
         self.previousSeconds = time.monotonic()
         self.previousDisk = psutil.disk_io_counters()
         self.previousNetwork = psutil.net_io_counters(pernic=True)
         psutil.cpu_percent(percpu=True)
         if shutil.which(TEGRASTATS_COMMAND):
-            self.tegrastatsProcess = subprocess.Popen([TEGRASTATS_COMMAND, '--interval', TEGRASTATS_INTERVAL_MS],
+            self.tegrastatsProcess = subprocess.Popen([TEGRASTATS_COMMAND, '--interval', str(round(1000 / sampleRate))],
                                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             threading.Thread(target=self.ReadTegrastats, daemon=True).start()
 
@@ -150,6 +154,10 @@ class SystemUsageSampler:
     def MeasureNode(self, nodeName):
         process = self.processesByNode.get(nodeName)
         if process is None or not process.is_running():
+            nowSeconds = time.monotonic()
+            if nowSeconds - self.searchSecondsByNode.get(nodeName, -NODE_SEARCH_PERIOD) < NODE_SEARCH_PERIOD:
+                return NodeUsage()
+            self.searchSecondsByNode[nodeName] = nowSeconds
             process = FindNodeProcess(*WATCHED_NODES[nodeName])
             self.processesByNode[nodeName] = process
             if process is None:

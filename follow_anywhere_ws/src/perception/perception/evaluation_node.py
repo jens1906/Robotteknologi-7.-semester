@@ -20,7 +20,7 @@ from perception.system_usage import SystemUsageSampler
 # Parameter defaults (set in the evaluation_node section of config/perception_params.yaml, the run settings have their
 # defaults in evaluation_metrics.py)
 METRICS_RATE = 5.0
-SYSTEM_USAGE_RATE = 1.0
+SYSTEM_USAGE_RATE = 10.0
 PARAMS_FILE_NAME = 'perception_params.yaml'
 PARAMS_SECTION = 'evaluation_node'
 
@@ -43,7 +43,7 @@ class EvaluationNode(Node):
         self.runActive = False
         self.lastDebugMessage = ''
         self.newestCameraStampSeconds = math.nan
-        self.systemUsageSampler = SystemUsageSampler()
+        self.systemUsageSampler = SystemUsageSampler(self.systemUsageRate)
 
         # Output topics
         self.metricsPublisher = self.create_publisher(EvaluationMetrics, '/evaluation/metrics', 10)
