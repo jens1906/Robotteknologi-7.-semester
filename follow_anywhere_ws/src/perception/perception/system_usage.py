@@ -21,7 +21,7 @@ import psutil
 # Watched nodes: message name -> executable name and the arguments it must also have
 WATCHED_NODES = {
     'perception': ('perception_node', ()),
-    'lidar': ('lidar_obstacles_node', ()),
+    'lidar': ('lidar_graph_node', ()),
     'navigation': ('follow_leader_cpp', ()),
     'search': ('leader_search_node', ()),
     'camera_driver': ('realsense2_camera_node', ()),
