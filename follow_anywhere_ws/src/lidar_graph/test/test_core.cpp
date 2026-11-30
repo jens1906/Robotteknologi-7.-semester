@@ -417,6 +417,21 @@ TEST(Persistence, ConfirmedOnSecondSightingCoastsThenDrops)
   EXPECT_EQ(published, 0);
 }
 
+// Checks that a coasting track never puts points closer than rangeMin, where the lidar cannot see.
+TEST(Persistence, CoastingPointsInsideRangeMinAreDropped)
+{
+  ClusterTracker tracker;
+  for (int k = 0; k < 15; ++k) {step(tracker, 2.0, 0.0, true, k * kCloud);}
+  step(tracker, 2.0, 0.0, false, 15 * kCloud);
+
+  auto out = tracker.FindPublishable({}, Pose2{1.6, 0.0, 0.0}, 15 * kCloud);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_GE(CalculateLength(out[0].closest), 0.35);
+
+  out = tracker.FindPublishable({}, Pose2{1.9, 0.0, 0.0}, 15 * kCloud);
+  EXPECT_TRUE(out.empty());
+}
+
 // Checks that an object the lidar sees only in some clouds stays published without blinking.
 TEST(Persistence, FlickeringObjectStaysPublished)
 {

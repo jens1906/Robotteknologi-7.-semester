@@ -557,7 +557,7 @@ public:
         if (abs_dir < 1.4) { // +/- 80 degrees full vision
           A_c.emplace_back(add_row(-speed_limit[2], speed_limit[0]), ui(0, k),
                            1.0); // vx limit
-          A_c.emplace_back(add_row(-speed_limit[0], speed_limit[0]), ui(1, k),
+          A_c.emplace_back(add_row(-speed_limit[1], speed_limit[1]), ui(1, k),
                            1.0); // vy limit
         } else if (abs_dir <
                    2.3) { // +/- 130 degrees partial vision 100%-60% vision
