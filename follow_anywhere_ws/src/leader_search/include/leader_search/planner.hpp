@@ -71,9 +71,8 @@ class GridPlanner {
   template <class YawFn>
   PathView resample(const Pose2& robot, const Vec2* poly, int32_t n, YawFn&& yaw);
   // corners + cut_end + resample with every pose facing look_at (the segment when closer than
-  // 0.2 m), while driving at most just inside the MPC's full-vision sector off the travel
-  // direction (beyond it the robot cannot drive). Returns an empty view when goal_cell is
-  // unreachable.
+  // 0.2 m), while driving at most just inside the camera's half FOV off the travel direction
+  // (the way ahead stays in the image). Returns an empty view when goal_cell is unreachable.
   PathView build_path(const Pose2& robot, int32_t goal_cell, Vec2 goal, Vec2 look_at,
                       float standoff);
   // Single pose: rotate in place.

@@ -63,7 +63,7 @@ void GridPlanner::configure(const Params& p) {
   wall_cost_ = p.wall_cost;
   clear_want_ = p.clearance;
   spacing_ = p.path_spacing;
-  look_lim_ = std::max(0.0f, p.sector_full - 0.1f);
+  look_lim_ = std::max(0.0f, 0.5f * p.cam_fov - 0.1f);
 }
 
 // Entering a cell next to a blocked one costs wall_cost more (deviation: soft clearance; hard

@@ -107,8 +107,8 @@ TEST(Planner, PathGoesAroundWallAndFacesIntercept) {
       const float step = std::hypot(q.x - path.poses[i - 1].x, q.y - path.poses[i - 1].y);
       EXPECT_LE(step, p.path_spacing + 1e-4f);
     }
-    // Faces the intercept, or, while driving, turns towards it as far as the full-vision sector
-    // off the travel direction allows (further round the MPC cannot drive).
+    // Faces the intercept, or, while driving, turns towards it only so far that the travel
+    // direction stays in the camera image.
     if (std::hypot(out.intercept.x - q.x, out.intercept.y - q.y) > 0.3f && i > 0 &&
         i + 1 < path.size) {
       const Pose2& nx = path.poses[i + 1];
@@ -116,7 +116,7 @@ TEST(Planner, PathGoesAroundWallAndFacesIntercept) {
       const float travel = std::atan2(nx.y - q.y, nx.x - q.x);
       if (std::fabs(wrap_angle(travel - std::atan2(q.y - pv.y, q.x - pv.x))) > 1e-3f) continue;  // corner
       const float face = std::atan2(out.intercept.y - q.y, out.intercept.x - q.x);
-      const float lim = p.sector_full - 0.1f;
+      const float lim = 0.5f * p.cam_fov - 0.1f;
       const float off = wrap_angle(face - travel);
       const float want = travel + std::min(lim, std::max(-lim, off));
       EXPECT_NEAR(wrap_angle(q.yaw - want), 0, 2e-3) << "pose " << i;

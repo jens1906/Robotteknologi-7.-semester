@@ -250,7 +250,8 @@ public:
       "^/camera/camera/aligned_depth_to_color/image_raw/compressedDepth$|"
       "^/camera/camera/(color|aligned_depth_to_color)/camera_info$|"
       "^/perception/.*|^/evaluation/.*|^/utlidar/(robot_odom|cloud_base)$|^/sportmodestate$|"
-      "^/tf_static$|^/rosout$|^/api/sport/request$|^/web_viewer/debug$");
+      "^/tf_static$|^/rosout$|^/api/sport/request$|^/web_viewer/debug$|"
+      "^/search/(path|mode|target|markers)$");
 
     if (www.empty()) {
       www = (ament_index_cpp::get_package_share_path("web_viewer") / "www").string();

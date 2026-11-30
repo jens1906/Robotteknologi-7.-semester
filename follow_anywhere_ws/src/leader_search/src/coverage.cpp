@@ -7,13 +7,12 @@ namespace leader_search {
 namespace {
 
 constexpr float kSimDt = 0.2f;  // [s] robot motion integration step of the scorer
-constexpr float kLookMargin = 0.1f;  // [rad] inside the MPC's full-vision sector edge
+constexpr float kLookMargin = 0.1f;  // [rad] inside the camera's half FOV
 
-// Camera yaw while driving along seg_yaw: towards want, but at most just inside the full-vision
-// sector off the travel direction. Further round the MPC caps the speed (to 0 backwards) and the
-// heading cost holds the camera there: the robot stands and stares instead of going.
-float driving_yaw(float want, float seg_yaw, float sector_full) {
-  const float lim = std::max(0.0f, sector_full - kLookMargin);
+// Camera yaw while driving along seg_yaw: towards want, but at most so far off the travel
+// direction that the way ahead stays in the image (the robot walks only where it sees).
+float driving_yaw(float want, float seg_yaw, float half_fov) {
+  const float lim = std::max(0.0f, half_fov - kLookMargin);
   return seg_yaw + std::min(lim, std::max(-lim, wrap(want - seg_yaw)));
 }
 
@@ -111,7 +110,7 @@ void CoverageOptimizer::score(SearchPlan* plan, const Pose2& robot, const Foreca
     if (!plan->motion[ls]) {
       const Vec2 l = sub(plan->look[ls], pos);
       if (l.x * l.x + l.y * l.y > 0.04f) want = std::atan2(l.y, l.x);
-      if (seg < n - 1) want = driving_yaw(want, seg_yaw, p.sector_full);
+      if (seg < n - 1) want = driving_yaw(want, seg_yaw, 0.5f * p.cam_fov);
     }
     const float turn = p.omega_max * h;
     yaw += std::min(turn, std::max(-turn, wrap(want - yaw)));
@@ -683,16 +682,16 @@ int32_t CoverageOptimizer::look_points(const Forecast& fc, const Vec2* goals, in
 
 PathView CoverageOptimizer::emit(const SearchPlan& plan, const Pose2& robot,
                                  GridPlanner& planner) const {
-  const float sector = p_->sector_full;
+  const float half_fov = 0.5f * p_->cam_fov;
   return planner.resample(robot, plan.wp, plan.n, [&](int seg, Vec2 q, float seg_yaw) {
     const int s = std::min(seg, std::max(0, plan.n - 2));
     if (plan.motion[s]) return seg_yaw;
     const float lx = plan.look[s].x - q.x, ly = plan.look[s].y - q.y;
     if (!(std::hypot(lx, ly) > 0.2f)) return seg_yaw;
     const float want = std::atan2(ly, lx);
-    // Turning in place (one waypoint) or at the end: free; while driving: within the sector.
+    // Turning in place (one waypoint) or at the end: free; while driving: the way ahead in view.
     if (plan.n <= 1 || dist(q, plan.wp[plan.n - 1]) < 1e-3f) return want;
-    return driving_yaw(want, seg_yaw, sector);
+    return driving_yaw(want, seg_yaw, half_fov);
   });
 }
 
