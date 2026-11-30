@@ -464,8 +464,8 @@ public:
     };
 
     const Eigen::Vector2d Q = Eigen::Vector2d(8.0, 1.5);
-    const Eigen::Vector3d R = Eigen::Vector3d(10.0, 10.0, 1.0);
-    const Eigen::Vector3d S = Eigen::Vector3d(25.0, 25.0, 0.5);
+    const Eigen::Vector3d R = Eigen::Vector3d(20.0, 15.0, 1.0);
+    const Eigen::Vector3d S = Eigen::Vector3d(20.0, 50.0, 0.5);
 
     Eigen::Vector3d u_prev = Eigen::Vector3d::Zero();
     if (last_path_valid)
@@ -518,7 +518,7 @@ public:
     leader_arr[0] += leader_arr[2] * leader_age;
     leader_arr[1] += leader_arr[3] * leader_age;
     std::array<double, 4> speed_limit = {
-        0.5, 0.2, 0.0,
+        1.5, 0.5, 0.0,
         1.0}; // full_vision, partial_vision, poor_vision, heading_limit
     const double v_ref =
         speed_limit[0]; // search path sampled at v_ref*dt*(k+1)
