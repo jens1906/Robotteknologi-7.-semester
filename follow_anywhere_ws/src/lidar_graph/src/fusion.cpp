@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <tuple>
+#include <unordered_map>
 
 namespace lidar_graph
 {
@@ -73,19 +74,16 @@ double Fusion::CalculateClusterSigma(const Cluster & cluster) const
          cluster.extraSigma;
 }
 
-// Forget the leader's cluster and last known point (no camera, or no leader any more).
+// Forget the leader's cluster (no camera, or no leader any more).
 void Fusion::Reset()
 {
   leaderTrackId = -1;
-  hasLeaderPoint = false;
-  leaderPointSigma = NOT_A_NUMBER;
 }
 
-FusionOutput Fusion::Fuse(const FusionInput & input, const std::vector<Cluster> & clusters, const Pose2 & robot,
-  double cloudSeconds)
+FusionOutput Fusion::Fuse(const FusionInput & input, const std::vector<Cluster> & clusters, double imageSeconds)
 {
-  // Start: no cluster owned by anyone, the leader as the camera reported it.
-  // Without camera data or without a leader, everything about the leader is forgotten.
+  // Start: no cluster owned by anyone, the leader as perception reported it (it is never changed below).
+  // Without camera data or without a leader, the leader's cluster is forgotten.
   FusionOutput output;
   output.clusterOwner.assign(clusters.size(), OWNER_NONE);
   output.leader = input.leader;
@@ -147,60 +145,33 @@ FusionOutput Fusion::Fuse(const FusionInput & input, const std::vector<Cluster> 
   }
 
   // --- 2a. leader
-  // If the leader got a cluster: use the lidar's nearest point and accuracy, blend the velocities, and
-  // remember the cluster's track id and the time (for the hold below).
-  LeaderData & leader = output.leader;
+  // The leader stays as perception reported it. Its matched cluster is only marked as the leader's (not an
+  // obstacle), and its track id is remembered for stickyBonus.
+  const LeaderData & leader = output.leader;
   for (std::size_t personIndex = 0; personIndex < people.size(); ++personIndex) {
-    if (people[personIndex].index != LEADER_PERSON || clusterOfPerson[personIndex] < 0) {
+    if (clusterOfPerson[personIndex] < 0) {
       continue;
     }
-    const auto clusterIndex = static_cast<std::size_t>(clusterOfPerson[personIndex]);
-    const Cluster & cluster = clusters[clusterIndex];
-    leader.closest = cluster.closest;
-    leader.positionSigma = CalculateClusterSigma(cluster);
-    BlendVelocity(input.leader.velocity, input.leader.velocitySigma, cluster.velocity, cluster.velocitySigma,
-      leader.velocity, leader.velocitySigma);
-    leaderTrackId = cluster.trackId;
-    leaderMatchSeconds = cloudSeconds;
+    const int trackId = clusters[static_cast<std::size_t>(clusterOfPerson[personIndex])].trackId;
+    if (trackId >= 0) {
+      personMatchSeconds[trackId] = imageSeconds;
+    }
+    if (people[personIndex].index == LEADER_PERSON) {
+      leaderTrackId = trackId;
+    }
   }
 
-  if (leader.status == LEADER_VISIBLE) {
-    // last_known_point = this frame's point (the camera's own when there was no depth this frame).
-    // It is stored in odom so it stays on the same floor spot while the robot moves.
-    const Point2 leaderPoint = IsFinite(leader.closest) ? leader.closest : leader.lastKnown;
-    if (IsFinite(leaderPoint)) {
-      leaderPointOdom = robot.ConvertToOdom(leaderPoint);
-      leaderPointSigma = leader.positionSigma;
-      hasLeaderPoint = true;
-    }
-  } else if (leader.status == LEADER_LOST) {
-    // Hold: the leader's last cluster, while still tracked and not taken by a camera person.
-    // The camera lost the leader, but the lidar may still track the same object: for up to leaderHoldTime the
-    // leader's last point follows that cluster, and the cluster is not reported as an obstacle.
-    if (leaderTrackId >= 0 && cloudSeconds - leaderMatchSeconds <= params.leaderHoldTime) {
-      for (std::size_t clusterIndex = 0; clusterIndex < clusters.size(); ++clusterIndex) {
-        const Cluster & cluster = clusters[clusterIndex];
-        if (cluster.trackId != leaderTrackId || output.clusterOwner[clusterIndex] != OWNER_NONE) {
-          continue;
-        }
-        output.clusterOwner[clusterIndex] = OWNER_LEADER;
-        leaderPointOdom = robot.ConvertToOdom(cluster.closest);
-        leaderPointSigma = CalculateClusterSigma(cluster);
-        hasLeaderPoint = true;
-        break;
-      }
-    }
-    // While lost, the uncertainty grows with how long the leader has been lost (velocity sigma * time).
-    if (hasLeaderPoint) {
-      const double lostSeconds = std::isfinite(leader.lostDuration) ? leader.lostDuration : 0.0;
-      const double velocitySigma = std::isfinite(leader.velocitySigma) ? leader.velocitySigma : 0.0;
-      leader.positionSigma = leaderPointSigma + velocitySigma * lostSeconds;
+  // A track stays a person while it moves or for personMemoryTime after its last match; a gone track is forgotten.
+  std::unordered_map<int, double> keptMatchSeconds;
+  for (const auto & cluster : clusters) {
+    const auto match = personMatchSeconds.find(cluster.trackId);
+    if (match != personMatchSeconds.end() &&
+      (imageSeconds - match->second <= params.personMemoryTime || CalculateLength(cluster.velocity) > 0.0))
+    {
+      keptMatchSeconds.insert(*match);
     }
   }
-  // Publish the stored last known point in the current base_link.
-  if (hasLeaderPoint && leader.status != NO_LEADER) {
-    leader.lastKnown = robot.ConvertToBase(leaderPointOdom);
-  }
+  personMatchSeconds = keptMatchSeconds;
 
   // --- 2b + 3. obstacles
   // Line of sight: the line from the camera to the leader. For each obstacle, its point nearest that line
@@ -241,6 +212,7 @@ FusionOutput Fusion::Fuse(const FusionInput & input, const std::vector<Cluster> 
   }
 
   // Then every cluster nobody owns: a lidar-only obstacle (wall, box, a person the camera does not see).
+  // A cluster that was ever matched to a camera person (or the leader) stays a person while it is tracked.
   for (std::size_t clusterIndex = 0; clusterIndex < clusters.size(); ++clusterIndex) {
     if (output.clusterOwner[clusterIndex] != OWNER_NONE) {
       continue;
@@ -253,6 +225,7 @@ FusionOutput Fusion::Fuse(const FusionInput & input, const std::vector<Cluster> 
     lidarObstacle.data.velocity = cluster.velocity;
     lidarObstacle.data.positionSigma = CalculateClusterSigma(cluster);
     lidarObstacle.data.velocitySigma = cluster.velocitySigma;
+    lidarObstacle.data.isPerson = personMatchSeconds.count(cluster.trackId) > 0;
     output.obstacles.push_back(lidarObstacle);
   }
   return output;

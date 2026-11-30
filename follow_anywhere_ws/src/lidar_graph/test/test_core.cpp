@@ -190,17 +190,20 @@ TEST(Fusion, EnrichesMatchedPersonAndDeduplicates)
   person.closest = {1.9, 0.1};   // camera: a bit off
   person.positionSigma = 0.3;
   person.velocitySigma = 1.5;
+  person.isPerson = true;
   in.obstacles.push_back(person);
 
   Fusion fusion;
-  const auto out = fusion.Fuse(in, clusters, Pose2{}, 0.0);
+  const auto out = fusion.Fuse(in, clusters, 0.0);
   ASSERT_EQ(out.obstacles.size(), 2u);   // the person once + the other cluster, not 3
   const auto & p = out.obstacles[0];
   EXPECT_FALSE(p.isLidarOnly);
+  EXPECT_TRUE(p.data.isPerson);
   EXPECT_NEAR(p.data.closest.x, 1.8, 1e-6);   // nearest lidar point of the blob
   EXPECT_NEAR(p.data.closest.y, 0.0, 1e-6);
   EXPECT_LT(p.data.positionSigma, 0.1);
   EXPECT_TRUE(out.obstacles[1].isLidarOnly);
+  EXPECT_FALSE(out.obstacles[1].data.isPerson);
   EXPECT_NEAR(out.obstacles[1].data.closest.y, 2.8, 1e-6);
 }
 
@@ -214,15 +217,15 @@ TEST(Fusion, UnmatchedCameraPersonPassesThrough)
   person.closest = {5.0, 0.0};
   person.positionSigma = 0.1;
   in.obstacles.push_back(person);
-  const auto out = fusion.Fuse(in, clustersOf(blob(0.0, 3.0)), Pose2{}, 0.0);
+  const auto out = fusion.Fuse(in, clustersOf(blob(0.0, 3.0)), 0.0);
   ASSERT_EQ(out.obstacles.size(), 2u);
   EXPECT_FALSE(out.obstacles[0].isLidarOnly);
   EXPECT_DOUBLE_EQ(out.obstacles[0].data.closest.x, 5.0);
 }
 
-// Checks that the leader gets the lidar's position, is not reported as an obstacle, and that the line of
-// sight point of a blocking obstacle comes from its lidar points.
-TEST(Fusion, LeaderEnrichedAndLineOfSightFromLidar)
+// Checks that the leader keeps perception's position and velocity, its cluster is not reported as an obstacle,
+// and the line of sight point of a blocking obstacle comes from its lidar points.
+TEST(Fusion, LeaderKeepsPerceptionPositionAndLineOfSightFromLidar)
 {
   auto points = blob(3.0, 0.0);
   const auto blocker = blob(1.5, 0.3);   // partly in the line camera -> leader
@@ -233,23 +236,28 @@ TEST(Fusion, LeaderEnrichedAndLineOfSightFromLidar)
   in.hasCamera = true;
   in.leader.status = LEADER_VISIBLE;
   in.leader.closest = {2.85, 0.05};
+  in.leader.velocity = {0.4, 0.1};
   in.leader.positionSigma = 0.2;
   in.leader.velocitySigma = 0.3;
   in.leader.lostDuration = 0.0;
+  in.leader.lastKnown = {2.85, 0.05};
   Fusion fusion;
-  const auto out = fusion.Fuse(in, clusters, Pose2{}, 0.0);
+  const auto out = fusion.Fuse(in, clusters, 0.0);
   EXPECT_EQ(std::count(out.clusterOwner.begin(), out.clusterOwner.end(), OWNER_LEADER), 1);
-  EXPECT_NEAR(out.leader.closest.x, 2.8, 1e-6);
-  EXPECT_NEAR(out.leader.lastKnown.x, 2.8, 1e-6);
+  EXPECT_DOUBLE_EQ(out.leader.closest.x, 2.85);
+  EXPECT_DOUBLE_EQ(out.leader.closest.y, 0.05);
+  EXPECT_DOUBLE_EQ(out.leader.velocity.x, 0.4);
+  EXPECT_DOUBLE_EQ(out.leader.positionSigma, 0.2);
+  EXPECT_DOUBLE_EQ(out.leader.lastKnown.x, 2.85);
   ASSERT_EQ(out.obstacles.size(), 1u);   // only the blocker: the leader is not an obstacle
   const Point2 los = out.obstacles[0].data.lineOfSight;
   ASSERT_TRUE(IsFinite(los));
   EXPECT_LT(los.y, 0.3);   // the blocker's point nearest the line y = 0
 }
 
-// Checks the leader hold: when the camera loses the leader, its cluster stays the leader's for leaderHoldTime,
-// and the last known point stays on the same floor spot while the robot moves.
-TEST(Fusion, LostLeaderHoldsItsClusterAndKeepsPointInPlace)
+// Checks that a LOST leader gets nothing from the lidar: perception's last known point is kept, and the old
+// cluster is an obstacle that is still a person.
+TEST(Fusion, LostLeaderGetsNothingFromLidar)
 {
   Fusion fusion;
   FusionInput in;
@@ -257,20 +265,102 @@ TEST(Fusion, LostLeaderHoldsItsClusterAndKeepsPointInPlace)
   in.leader.status = LEADER_VISIBLE;
   in.leader.closest = {2.8, 0.0};
   in.leader.positionSigma = 0.2;
-  auto clusters = clustersOf(blob(3.0, 0.0));
-  fusion.Fuse(in, clusters, Pose2{}, 0.0);
+  const auto clusters = clustersOf(blob(3.0, 0.0));
+  fusion.Fuse(in, clusters, 0.0);
 
   in.leader.status = LEADER_LOST;
   in.leader.closest = MakeNotANumberPoint();
+  in.leader.lastKnown = {2.5, 0.4};
   in.leader.lostDuration = 0.5;
-  const auto held = fusion.Fuse(in, clusters, Pose2{}, 0.5);
-  EXPECT_EQ(held.clusterOwner[0], OWNER_LEADER);
-  EXPECT_TRUE(held.obstacles.empty());
+  const auto lost = fusion.Fuse(in, clusters, 0.0);
+  EXPECT_FALSE(IsFinite(lost.leader.closest));
+  EXPECT_DOUBLE_EQ(lost.leader.lastKnown.x, 2.5);
+  EXPECT_DOUBLE_EQ(lost.leader.lastKnown.y, 0.4);
+  EXPECT_EQ(lost.clusterOwner[0], OWNER_NONE);
+  ASSERT_EQ(lost.obstacles.size(), 1u);
+  EXPECT_TRUE(lost.obstacles[0].isLidarOnly);
+  EXPECT_TRUE(lost.obstacles[0].data.isPerson);
+}
 
-  // After leaderHoldTime the cluster is an ordinary obstacle; the point stays on the floor while driving.
-  const Pose2 moved{1.0, 0.0, 0.0};
-  const auto later = fusion.Fuse(in, {}, moved, 2.0);
-  EXPECT_NEAR(later.leader.lastKnown.x, 1.8, 1e-6);
+// Checks that a VISIBLE leader without a position this frame gets no position from its old cluster.
+TEST(Fusion, VisibleLeaderWithoutPositionGetsNoneFromLidar)
+{
+  Fusion fusion;
+  FusionInput in;
+  in.hasCamera = true;
+  in.leader.status = LEADER_VISIBLE;
+  in.leader.closest = {2.8, 0.0};
+  in.leader.positionSigma = 0.2;
+  const auto clusters = clustersOf(blob(3.0, 0.0));
+  fusion.Fuse(in, clusters, 0.0);
+
+  in.leader.closest = MakeNotANumberPoint();
+  const auto noPosition = fusion.Fuse(in, clusters, 0.0);
+  EXPECT_FALSE(IsFinite(noPosition.leader.closest));
+}
+
+// Checks that a camera person's cluster stays a person after the camera stops seeing them: while it moves, or
+// for personMemoryTime when it stands; a cluster never matched to a person is not one, and a gone track is forgotten.
+TEST(Fusion, PersonStaysPersonAfterLeavingCamera)
+{
+  auto points = blob(2.0, 0.0);
+  const auto pole = blob(0.0, 3.0);
+  points.insert(points.end(), pole.begin(), pole.end());
+  auto clusters = clustersOf(points);
+  ASSERT_GE(clusters[0].trackId, 0);
+
+  Fusion fusion;
+  FusionInput in;
+  in.hasCamera = true;
+  ObstacleData person;
+  person.closest = {1.9, 0.0};
+  person.positionSigma = 0.1;
+  person.isPerson = true;
+  in.obstacles.push_back(person);
+  fusion.Fuse(in, clusters, 0.0);
+
+  auto IsPersonAt = [](const FusionOutput & out, double closestX) {
+      for (const auto & obstacle : out.obstacles) {
+        if (std::abs(obstacle.data.closest.x - closestX) < 0.1) {
+          return obstacle.data.isPerson;
+        }
+      }
+      return false;
+    };
+  in.obstacles.clear();
+  const auto soon = fusion.Fuse(in, clusters, 1.0);
+  ASSERT_EQ(soon.obstacles.size(), 2u);
+  EXPECT_TRUE(IsPersonAt(soon, 1.8));
+  EXPECT_FALSE(IsPersonAt(soon, 0.0));
+
+  auto walking = clusters;
+  for (auto & cluster : walking) {
+    cluster.velocity = std::abs(cluster.closest.x - 1.8) < 0.1 ? Point2{1.0, 0.0} : Point2{};
+  }
+  EXPECT_TRUE(IsPersonAt(fusion.Fuse(in, walking, 10.0), 1.8));   // moving: still a person long after
+  EXPECT_FALSE(IsPersonAt(fusion.Fuse(in, clusters, 14.0), 1.8));   // standing, 4 s after the last memory
+
+  in.obstacles.push_back(person);
+  fusion.Fuse(in, clusters, 20.0);
+  in.obstacles.clear();
+  fusion.Fuse(in, {}, 20.1);
+  EXPECT_FALSE(IsPersonAt(fusion.Fuse(in, clusters, 20.2), 1.8));   // same track id, but the track was gone
+}
+
+// Checks that a held cluster moves with the robot's motion and along its own velocity.
+TEST(Fusion, HeldClusterMovesWithRobot)
+{
+  Cluster cluster;
+  cluster.points = {{2.0, 0.0}, {2.0, 0.2}};
+  cluster.velocity = {1.0, 0.0};
+  FinalizeCluster(cluster);
+  const Pose2 poseThen{0.0, 0.0, 0.0};
+  const Pose2 poseNow{0.5, 0.0, M_PI / 2};
+  const auto moved = MoveClusterBetweenPoses(cluster, poseThen, poseNow, 0.1);
+  EXPECT_NEAR(moved.closest.x, 0.0, 1e-9);    // odom (2.1, 0) seen from (0.5, 0) facing +y: 1.6 m to the right
+  EXPECT_NEAR(moved.closest.y, -1.6, 1e-9);
+  EXPECT_NEAR(moved.velocity.x, 0.0, 1e-9);
+  EXPECT_NEAR(moved.velocity.y, -1.0, 1e-9);
 }
 
 // --- persistence -----------------------------------------------------------------------------------------

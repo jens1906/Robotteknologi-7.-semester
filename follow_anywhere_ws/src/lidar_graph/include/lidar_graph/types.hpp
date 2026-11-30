@@ -187,6 +187,19 @@ inline void FinalizeCluster(Cluster & cluster)
   }
 }
 
+// A cluster from the base_link of pose `poseThen` to that of `poseNow`, moved ageSeconds along its own velocity.
+inline Cluster MoveClusterBetweenPoses(Cluster cluster, const Pose2 & poseThen, const Pose2 & poseNow,
+  double ageSeconds)
+{
+  for (auto & point : cluster.points) {
+    point = ShiftPointBetweenPoses({point.x + cluster.velocity.x * ageSeconds,
+        point.y + cluster.velocity.y * ageSeconds}, poseThen, poseNow);
+  }
+  cluster.velocity = RotateVectorBetweenPoses(cluster.velocity, poseThen, poseNow);
+  FinalizeCluster(cluster);
+  return cluster;
+}
+
 // Distance from point to the nearest point of the cluster.
 // The fusion uses this to decide whether a camera person and a lidar cluster are the same object.
 inline double CalculateDistanceToCluster(const Cluster & cluster, const Point2 & point)

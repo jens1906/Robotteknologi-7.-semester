@@ -108,12 +108,12 @@ lidar_graph:
     matchGate: 0.5              # GUESS: m, camera point to nearest lidar point of a cluster ...
     matchSigmas: 3.0            # GUESS: ... or this many of the camera's position sigmas, whichever is larger
     stickyBonus: 0.2            # GUESS: m off the cost of the leader's cluster of the last cloud
-    leaderHoldTime: 1.0         # GUESS: s the LOST leader's cluster is still the leader's (not an obstacle)
+    personMemoryTime: 3.0       # GUESS: s a standing lidar track stays a person after its last camera match (a moving one stays while it moves)
     lidarRangeStd: [0.02, 0.005]       # COPIED (2dSim, Unitree L1 spec): std = a + b * range
     minimumPositionUncertainty: 0.05   # COPIED: m, published at least this
-    cameraPosition: [0.30, 0.0]        # COPIED (go2_mounts.yaml camera_link): start of the line of sight
-    cameraTimeout: 0.5          # GUESS: s, older camera messages are not used (lidar only)
-    lidarTimeout: 0.5           # GUESS: s without a cloud before camera messages are passed through unchanged
+    cameraPosition: [0.355, -0.012]    # MEASURED (2026-11-29): colour lens = perception cameraX/cameraY + 59 mm right of camera_link; start of the line of sight
+    cameraTimeout: 0.5          # GUESS: s, an older camera leader counts as missing (its cluster is then an obstacle)
+    lidarTimeout: 0.5           # GUESS: s, an older held cloud is not used: nothing is published (and the next cloud is logged as "lidar back")
     clockOffsetWindow: 5.0      # COPIED: s of odometry over which the Go2 clock offset is taken
 
     # --- scan -----------------------------------------------------------------------------------

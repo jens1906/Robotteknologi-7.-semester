@@ -6,7 +6,7 @@
 //   /perception/camera/leader     follow_anywhere_interfaces/PerceptionLeader         (perception_node, remapped)
 //   /perception/camera/obstacles  follow_anywhere_interfaces/PerceptionObstacleArray  (perception_node, remapped)
 // Publishes (what navigation reads; same topics and types as 2dSim's fake_perception):
-//   /perception/leader              PerceptionLeader         enriched with the lidar
+//   /perception/leader              PerceptionLeader         perception's leader (its cluster is not an obstacle)
 //   /perception/obstacles_static    PerceptionObstacleArray  lidar-only clusters (no camera person, not the leader)
 //   /perception/obstacles_combined  PerceptionObstacleArray  camera people (enriched) + lidar-only clusters, no duplicates
 //   /perception/scan                sensor_msgs/LaserScan    360 deg, obstacle points of the newest cloud
@@ -16,12 +16,16 @@
 //
 // Time: the Go2 stamps the cloud and odometry with its own clock (~38 s off the PC). Cloud and odometry are
 // matched on the Go2 clock directly. The offset Go2 -> this computer is the smallest (arrival - stamp) over
-// clockOffsetWindow (as perception's ClockOffsetEstimator); with it the camera messages (stamped on this
-// computer) are moved to the cloud's time, and the outputs are stamped on this computer's clock, because
-// navigation measures message age against its own now().
-// The fusion runs once per cloud. A nearly empty cloud is skipped and the last outputs are repeated (CloudGate).
-// /perception/scan is made from the published obstacles. While no cloud arrived for lidarTimeout, camera messages
-// are passed through unchanged, so the system still works without the lidar.
+// clockOffsetWindow (as perception's ClockOffsetEstimator); with it the camera image time is found on the Go2
+// clock, and the held lidar clusters are moved to the image's moment (robot motion from odometry, each track
+// along its own velocity). The outputs carry the image stamp (this computer's clock), because navigation
+// measures message age against its own now() and treats the stamp as the image time.
+// Each cloud runs the lidar pipeline (pipeline.hpp) and the result is held (zero-order hold); a nearly empty cloud
+// is skipped and the held clusters stay (CloudGate). The fusion runs once per camera frame (people message, with
+// the leader message of the same stamp) on the newest held clusters, and all outputs are published together.
+// /perception/scan is made from the same clusters. Both sensors or nothing: without a cloud younger than
+// lidarTimeout nothing is published, and without camera frames nothing is triggered, so navigation and search
+// never get lidar-only or camera-only data.
 
 #include <algorithm>
 #include <cmath>
@@ -75,18 +79,24 @@ constexpr double DEBUG_REPEAT_SECONDS = 2.0;
 // Names of the motion models (ImmFilter::STATIC_MODEL, ...) shown in the RViz track labels.
 const char * const MOTION_MODE_NAMES[] = {"static", "CV", "turn"};
 
+// The steady clusters and wall segments of one cloud, with the robot pose and Go2-clock time of that cloud.
+struct LidarFrame
+{
+  std::vector<Cluster> clusters;
+  std::vector<WallLine> walls;
+  Pose2 robot;
+  bool hasRobotPose = false;
+  double cloudSeconds = 0.0;
+  double arrivalSeconds = 0.0;
+  GroundPlane floorPlane;
+};
+
 // One clock offset measurement: when a message arrived (this computer's clock) and arrival - stamp.
 struct ClockSample
 {
   double arrivalSeconds = 0.0;
   double offsetSeconds = 0.0;
 };
-
-// Seconds as one double -> ROS time stamp.
-builtin_interfaces::msg::Time ConvertSecondsToStamp(double seconds)
-{
-  return rclcpp::Time(static_cast<int64_t>(std::llround(seconds * 1e9)), RCL_ROS_TIME);
-}
 
 // A number as text with one decimal, for the debug messages.
 std::string FormatOneDecimal(double value)
@@ -180,13 +190,13 @@ public:
     DeclareParameter("matchGate", fusionParams.matchGate);
     DeclareParameter("matchSigmas", fusionParams.matchSigmas);
     DeclareParameter("stickyBonus", fusionParams.stickyBonus);
-    DeclareParameter("leaderHoldTime", fusionParams.leaderHoldTime);
+    DeclareParameter("personMemoryTime", fusionParams.personMemoryTime);
     // The fusion uses the same lidar range noise as the tracker, so it is only declared once (lidarRangeStd).
     fusionParams.lidarRangeStd = pipelineParams.tracker.lidarRangeStd;
     DeclareParameter("minimumPositionUncertainty", fusionParams.minimumPositionUncertainty);
     DeclareParameter("cameraPosition", fusionParams.cameraPosition.x, fusionParams.cameraPosition.y);
     fusion = Fusion(fusionParams);
-    // How old camera messages, lidar clouds and odometry may be before they count as missing.
+    // How old the camera leader, the held lidar cloud and odometry may be before they count as missing.
     DeclareParameter("cameraTimeout", cameraTimeout);
     DeclareParameter("lidarTimeout", lidarTimeout);
     DeclareParameter("odometryTimeout", odometryTimeout);
@@ -248,34 +258,32 @@ private:
     poseHistory.Add(stampSeconds, Pose2{position.x, position.y, CalculateHeading(odometryMessage.pose.pose.orientation)});
   }
 
-  // /perception/camera/leader: keeps the newest camera leader for the next cloud. While the lidar is missing it
-  // is passed straight through to /perception/leader, so following still works without the lidar.
+  // /perception/camera/leader: fuses the camera frame when its people message is already here.
   void HandleCameraLeader(PerceptionLeader::ConstSharedPtr leaderMessage)
   {
     cameraLeader = leaderMessage;
     cameraLeaderArrival = GetNowSeconds();
-    if (IsLidarStale()) {
-      leaderPublisher->publish(*leaderMessage);
+    if (cameraObstacles && !isCameraFrameFused && leaderMessage->header.stamp == cameraObstacles->header.stamp) {
+      FuseAndPublish();
     }
   }
 
-  // /perception/camera/obstacles: keeps the newest camera people for the next cloud. While the lidar is
-  // missing, they are passed through as the combined obstacles and an empty static list is published.
+  // /perception/camera/obstacles: one per camera frame, fused with the held lidar clusters as soon as the leader
+  // message of the same frame is here. A previous frame whose leader never came is fused without it first.
   void HandleCameraObstacles(PerceptionObstacleArray::ConstSharedPtr obstaclesMessage)
   {
+    if (cameraObstacles && !isCameraFrameFused) {
+      FuseAndPublish();
+    }
     cameraObstacles = obstaclesMessage;
-    cameraObstaclesArrival = GetNowSeconds();
-    if (IsLidarStale()) {
-      combinedObstaclesPublisher->publish(*obstaclesMessage);
-      PerceptionObstacleArray emptyObstacles;
-      emptyObstacles.header = obstaclesMessage->header;
-      staticObstaclesPublisher->publish(emptyObstacles);
+    isCameraFrameFused = false;
+    if (cameraLeader && cameraLeader->header.stamp == obstaclesMessage->header.stamp) {
+      FuseAndPublish();
     }
   }
 
-  // /utlidar/cloud_base: the main pipeline, run once per lidar cloud:
-  // read points -> empty-cloud check -> floor fit + filter -> hit grid -> clusters -> tracker -> fusion with
-  // the camera -> publish leader, obstacles, scan, markers.
+  // /utlidar/cloud_base: the lidar pipeline, run once per lidar cloud:
+  // read points -> lidar steps (pipeline.hpp) -> held for the fusion (FuseAndPublish).
   void HandleCloud(const PointCloud2 & cloudMessage)
   {
     // Log once when the lidar starts (or comes back after lidarTimeout).
@@ -291,9 +299,6 @@ private:
     const bool hasOdometry = lastOdometryArrival >= 0.0 && arrivalSeconds - lastOdometryArrival <= odometryTimeout;
     std::optional<Pose2> robotPose = hasOdometry ? poseHistory.FindPose(cloudSeconds) : std::nullopt;
     const Pose2 robot = robotPose.value_or(Pose2{});
-    // Output stamp on this computer's clock.
-    const double outputSeconds = clockOffset.IsKnown() ? cloudSeconds + clockOffset.GetOffset() : arrivalSeconds;
-    const auto outputStamp = ConvertSecondsToStamp(outputSeconds);
 
     // --- read the points, then the lidar steps (pipeline.hpp): gate, floor, memory + clusters, tracker
     const auto cloudPoints = ReadCloudPoints(cloudMessage);
@@ -306,38 +311,19 @@ private:
       warnedNoOdometry = true;
     }
     const PipelineResult lidar = pipeline->Process(cloudPoints, robotPose, cloudSeconds);
-    // Empty / nearly empty cloud (dropped data): skipped, the last output repeated so nothing blinks.
+    // Empty / nearly empty cloud (dropped data): skipped, the held clusters stay so nothing blinks.
     if (lidar.skipped) {
-      PublishDebugMessage("nearly empty cloud skipped, last output repeated", " (" +
+      PublishDebugMessage("nearly empty cloud skipped, held clusters kept", " (" +
         std::to_string(cloudPoints.size()) + " points, typical " +
         std::to_string(std::lround(pipeline->CalculateTypicalCount())) + ")");
-      RepeatLastOutput(outputStamp);
       return;
     }
     const GroundPlane & floorPlane = lidar.floorPlane;
     const std::vector<Cluster> & steadyClusters = lidar.steadyClusters;
 
-    // --- fuse with the camera
-    FusionInput fusionInput = BuildCameraInput(arrivalSeconds, robot, robotPose.has_value());
-    const FusionOutput fused = fusion.Fuse(fusionInput, steadyClusters, robot, cloudSeconds);
-
-    // Publish everything, and keep a copy of each message so a skipped cloud can repeat it.
-    // The leader is only published when there is camera data (the lidar alone does not know who the leader is).
-    lastLeader.reset();
-    if (fusionInput.hasCamera) {
-      lastLeader = BuildLeaderMessage(fused.leader, outputStamp);
-      leaderPublisher->publish(*lastLeader);
-    }
-    lastStaticObstacles = BuildObstaclesMessage(fused, outputStamp, true);
-    staticObstaclesPublisher->publish(*lastStaticObstacles);
-    lastCombinedObstacles = BuildObstaclesMessage(fused, outputStamp, false);
-    combinedObstaclesPublisher->publish(*lastCombinedObstacles);
-    lastScan = BuildScanMessage(BuildScan(steadyClusters, scanRays, rangeMin, rangeMax),
-      outputStamp);
-    scanPublisher->publish(*lastScan);
-    if (markersPublisher) {
-      markersPublisher->publish(BuildMarkers(steadyClusters, fused, floorPlane, lidar.walls, outputStamp));
-    }
+    // --- held for the fusion, which runs on the next camera frames
+    heldLidarFrame = LidarFrame{steadyClusters, lidar.walls, robot, robotPose.has_value(), cloudSeconds, arrivalSeconds,
+      floorPlane};
 
     // One summary line per cloud at DEBUG log level (shown with --ros-args --log-level debug).
     std::size_t coastingCount = 0;
@@ -346,73 +332,88 @@ private:
     }
     RCLCPP_DEBUG(get_logger(),
       "cloud %zu pts -> %zu kept (plane z0 %.3f tilt %.1f deg, %d inliers%s) -> %zu occupied cells (%.2f ms) -> "
-      "%zu clusters, %zu walls -> %zu steady (%zu coasting), %zu obstacles",
+      "%zu clusters, %zu walls -> %zu steady (%zu coasting)",
       lidar.cloudPoints, lidar.obstaclePoints, floorPlane.heightAtOrigin, floorPlane.CalculateTiltDegrees(),
-      floorPlane.inliers, floorPlane.fitted ? "" : ", flat", lidar.occupied, 1e3 * lidar.mapSeconds, lidar.clusters.size(), lidar.walls.size(), steadyClusters.size(), coastingCount,
-      fused.obstacles.size());
+      floorPlane.inliers, floorPlane.fitted ? "" : ", flat", lidar.occupied, 1e3 * lidar.mapSeconds, lidar.clusters.size(), lidar.walls.size(), steadyClusters.size(), coastingCount);
+  }
+
+  // One camera frame: the held lidar clusters moved to the image's moment, fused with the camera, and every
+  // output published with the image stamp. Without a cloud younger than lidarTimeout nothing is published.
+  void FuseAndPublish()
+  {
+    isCameraFrameFused = true;
+    if (!heldLidarFrame || GetNowSeconds() - heldLidarFrame->arrivalSeconds > lidarTimeout) {
+      PublishDebugMessage("no fresh lidar cloud, nothing published");
+      return;
+    }
+    const auto imageStamp = cameraObstacles->header.stamp;
+    Pose2 imageRobot = heldLidarFrame->robot;
+    double lidarAgeSeconds = 0.0;
+    if (heldLidarFrame->hasRobotPose && clockOffset.IsKnown()) {
+      const double imageGo2Seconds = ConvertStampToSeconds(imageStamp) - clockOffset.GetOffset();
+      imageRobot = poseHistory.FindPose(imageGo2Seconds).value_or(heldLidarFrame->robot);
+      lidarAgeSeconds = imageGo2Seconds - heldLidarFrame->cloudSeconds;
+    }
+    std::vector<Cluster> clusters;
+    clusters.reserve(heldLidarFrame->clusters.size());
+    for (const auto & cluster : heldLidarFrame->clusters) {
+      clusters.push_back(MoveClusterBetweenPoses(cluster, heldLidarFrame->robot, imageRobot, lidarAgeSeconds));
+    }
+    std::vector<WallLine> walls = heldLidarFrame->walls;
+    for (auto & wall : walls) {
+      wall.start = ShiftPointBetweenPoses(wall.start, heldLidarFrame->robot, imageRobot);
+      wall.end = ShiftPointBetweenPoses(wall.end, heldLidarFrame->robot, imageRobot);
+    }
+
+    const bool hasFrameLeader = cameraLeader && cameraLeader->header.stamp == imageStamp;
+    const FusionOutput fused = fusion.Fuse(BuildCameraInput(), clusters, ConvertStampToSeconds(imageStamp));
+
+    if (hasFrameLeader) {
+      leaderPublisher->publish(BuildLeaderMessage(fused.leader, imageStamp));
+    }
+    staticObstaclesPublisher->publish(BuildObstaclesMessage(fused, imageStamp, true));
+    combinedObstaclesPublisher->publish(BuildObstaclesMessage(fused, imageStamp, false));
+    scanPublisher->publish(BuildScanMessage(BuildScan(clusters, scanRays, rangeMin, rangeMax), imageStamp));
+    if (markersPublisher) {
+      markersPublisher->publish(BuildMarkers(clusters, fused, heldLidarFrame->floorPlane, walls, imageStamp));
+    }
   }
 
   // This computer's current time (or the simulation time with use_sim_time), in seconds.
   double GetNowSeconds() {return now().seconds();}
 
-  // True when no lidar cloud arrived yet, or the last one is older than lidarTimeout.
-  bool IsLidarStale()
+  // True when a camera leader message arrived at most cameraTimeout ago.
+  bool IsCameraLeaderFresh()
   {
-    return lastCloudArrival < 0.0 || GetNowSeconds() - lastCloudArrival > lidarTimeout;
+    return cameraLeader && GetNowSeconds() - cameraLeaderArrival <= cameraTimeout;
   }
 
-  // The newest camera messages, moved from the camera's time to the cloud's (robot pose `robot`).
-  // Only messages younger than cameraTimeout are used; with none, hasCamera is false and the fusion runs
-  // lidar-only.
-  FusionInput BuildCameraInput(double arrivalSeconds, const Pose2 & robot, bool hasRobotPose)
+  // The newest camera frame, already in base_link of the image's time. The leader is the newest one younger than
+  // cameraTimeout (normally the one of this frame; only published when it is).
+  FusionInput BuildCameraInput()
   {
     FusionInput fusionInput;
-    const bool leaderFresh = cameraLeader && arrivalSeconds - cameraLeaderArrival <= cameraTimeout;
-    const bool obstaclesFresh = cameraObstacles && arrivalSeconds - cameraObstaclesArrival <= cameraTimeout;
-    fusionInput.hasCamera = leaderFresh || obstaclesFresh;
-    if (!fusionInput.hasCamera) {
-      return fusionInput;
-    }
-
-    // Pose at the camera's time (camera stamps are on this computer's clock).
-    // The camera stamp is turned into Go2 time (minus the clock offset) to look it up in the pose history.
-    // Without odometry or a known offset, the robot is assumed not to have moved (cameraPose = robot).
-    auto FindCameraPose = [&](const builtin_interfaces::msg::Time & cameraStamp) {
-        if (!hasRobotPose || !clockOffset.IsKnown()) {
-          return robot;
-        }
-        return poseHistory.FindPose(ConvertStampToSeconds(cameraStamp) - clockOffset.GetOffset()).value_or(robot);
-      };
-
-    // Leader: copy the message into LeaderData, moving its points and velocity from the camera's moment to the
-    // cloud's moment.
-    if (leaderFresh) {
+    fusionInput.hasCamera = true;
+    if (IsCameraLeaderFresh()) {
       const PerceptionLeader & leaderMessage = *cameraLeader;
-      const Pose2 cameraPose = FindCameraPose(leaderMessage.header.stamp);
       LeaderData & leader = fusionInput.leader;
       leader.status = leaderMessage.status;
-      leader.closest = ShiftPointBetweenPoses(ConvertPointMessage(leaderMessage.closest_point), cameraPose, robot);
-      leader.velocity = RotateVectorBetweenPoses(ConvertVectorMessage(leaderMessage.velocity), cameraPose, robot);
+      leader.closest = ConvertPointMessage(leaderMessage.closest_point);
+      leader.velocity = ConvertVectorMessage(leaderMessage.velocity);
       leader.positionSigma = leaderMessage.position_uncertainty;
       leader.velocitySigma = leaderMessage.velocity_uncertainty;
       leader.lostDuration = leaderMessage.lost_duration;
-      leader.lastKnown =
-        ShiftPointBetweenPoses(ConvertPointMessage(leaderMessage.last_known_point), cameraPose, robot);
+      leader.lastKnown = ConvertPointMessage(leaderMessage.last_known_point);
     }
-    // Camera people: the same, for each obstacle in the message.
-    if (obstaclesFresh) {
-      const PerceptionObstacleArray & obstaclesMessage = *cameraObstacles;
-      const Pose2 cameraPose = FindCameraPose(obstaclesMessage.header.stamp);
-      for (const auto & obstacleMessage : obstaclesMessage.obstacles) {
-        ObstacleData obstacle;
-        obstacle.closest = ShiftPointBetweenPoses(ConvertPointMessage(obstacleMessage.closest_point), cameraPose, robot);
-        obstacle.lineOfSight =
-          ShiftPointBetweenPoses(ConvertPointMessage(obstacleMessage.line_of_sight_point), cameraPose, robot);
-        obstacle.velocity = RotateVectorBetweenPoses(ConvertVectorMessage(obstacleMessage.velocity), cameraPose, robot);
-        obstacle.positionSigma = obstacleMessage.position_uncertainty;
-        obstacle.velocitySigma = obstacleMessage.velocity_uncertainty;
-        fusionInput.obstacles.push_back(obstacle);
-      }
+    for (const auto & obstacleMessage : cameraObstacles->obstacles) {
+      ObstacleData obstacle;
+      obstacle.closest = ConvertPointMessage(obstacleMessage.closest_point);
+      obstacle.lineOfSight = ConvertPointMessage(obstacleMessage.line_of_sight_point);
+      obstacle.velocity = ConvertVectorMessage(obstacleMessage.velocity);
+      obstacle.positionSigma = obstacleMessage.position_uncertainty;
+      obstacle.velocitySigma = obstacleMessage.velocity_uncertainty;
+      obstacle.isPerson = obstacleMessage.is_person;
+      fusionInput.obstacles.push_back(obstacle);
     }
     return fusionInput;
   }
@@ -452,31 +453,10 @@ private:
       obstacleMessage.velocity = MakeVectorMessage(fusedObstacle.data.velocity);
       obstacleMessage.position_uncertainty = static_cast<float>(fusedObstacle.data.positionSigma);
       obstacleMessage.velocity_uncertainty = static_cast<float>(fusedObstacle.data.velocitySigma);
+      obstacleMessage.is_person = fusedObstacle.data.isPerson;
       obstaclesMessage.obstacles.push_back(obstacleMessage);
     }
     return obstaclesMessage;
-  }
-
-  // The last published messages again, with a new stamp (a skipped cloud).
-  // Navigation checks how old messages are; repeating keeps the obstacles from disappearing for one cloud.
-  void RepeatLastOutput(const builtin_interfaces::msg::Time & stamp)
-  {
-    if (lastLeader) {
-      lastLeader->header.stamp = stamp;
-      leaderPublisher->publish(*lastLeader);
-    }
-    if (lastStaticObstacles) {
-      lastStaticObstacles->header.stamp = stamp;
-      staticObstaclesPublisher->publish(*lastStaticObstacles);
-    }
-    if (lastCombinedObstacles) {
-      lastCombinedObstacles->header.stamp = stamp;
-      combinedObstaclesPublisher->publish(*lastCombinedObstacles);
-    }
-    if (lastScan) {
-      lastScan->header.stamp = stamp;
-      scanPublisher->publish(*lastScan);
-    }
   }
 
   // Scan ranges -> LaserScan message: scanRays rays from -pi (behind) going counter-clockwise, 2 pi / scanRays apart.
@@ -648,12 +628,9 @@ private:
   Fusion fusion;
   bool warnedNoOdometry = false;   // the "no odometry" message is sent only once
 
-  // Last outputs
-  // Kept so RepeatLastOutput can publish them again for a skipped cloud (empty until the first publish).
-  std::optional<PerceptionLeader> lastLeader;
-  std::optional<PerceptionObstacleArray> lastStaticObstacles;
-  std::optional<PerceptionObstacleArray> lastCombinedObstacles;
-  std::optional<LaserScan> lastScan;
+  // Held lidar frame
+  // The newest tracked clusters and walls, used by every camera frame until the next cloud (empty until the first).
+  std::optional<LidarFrame> heldLidarFrame;
 
   // Latest inputs
   // Arrival times are on this computer's clock; -1 = nothing received yet.
@@ -662,7 +639,7 @@ private:
   PerceptionLeader::ConstSharedPtr cameraLeader;
   PerceptionObstacleArray::ConstSharedPtr cameraObstacles;
   double cameraLeaderArrival = 0.0;
-  double cameraObstaclesArrival = 0.0;
+  bool isCameraFrameFused = false;
 
   // Debug
   // When each debug message was last sent, for the rate limit in PublishDebugMessage.
