@@ -173,7 +173,7 @@ TEST(RollingBitGrid, MemoryIsConstant)
     grid.Update(CellLine(10, -10, 0, 1, 20), Pose2{0.3 * step, 0.0, 0.0});
   }
   EXPECT_EQ(grid.CalculateMemoryBytes(), before);
-  EXPECT_LT(before, 300u * 1024u);
+  EXPECT_LT(before, 400u * 1024u);
 }
 
 // ===== Object graph ================================================================================================

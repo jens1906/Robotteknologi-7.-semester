@@ -681,6 +681,10 @@ public:
         }
       }
 
+      std::array<int, 2> worst_los_row = {-1, -1};
+      std::array<double, 2> worst_los_violation = {
+          -std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity()};
       for (int i = 0; i < MAX_OBSTACLES; ++i) {
         P_c.emplace_back(si(i, k), si(i, k),
                          margin_cost); // cost for soft margin
@@ -757,6 +761,17 @@ public:
             A_c.emplace_back(los_row, xi(0, k + 1), -m(0));
             A_c.emplace_back(los_row, xi(1, k + 1), -m(1));
             A_c.emplace_back(los_row, l_ik, 1.0);
+
+            const int side_index = off > 0.0 ? 1 : 0;
+            const double violation = los_margin_i - std::abs(off);
+            if (violation > worst_los_violation[side_index]) {
+              if (worst_los_row[side_index] >= 0)
+                l[worst_los_row[side_index]] = -OSQP_INFTY;
+              worst_los_violation[side_index] = violation;
+              worst_los_row[side_index] = los_row;
+            } else {
+              l[los_row] = -OSQP_INFTY;
+            }
           } else {
             int los_row =
                 add_row(-OSQP_INFTY, OSQP_INFTY); // dummy, keeps sparsity fixed

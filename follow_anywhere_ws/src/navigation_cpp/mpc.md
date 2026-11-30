@@ -156,6 +156,11 @@ $$
 \hat a_{i,k} = \operatorname{sign}\!\big(\hat d_k^{\perp\top} r_{i,k}\big)\, \hat d_k^\perp .
 $$
 
+Of the active line-of-sight points, only one per side of the line of sight is used
+at each step $k$: the one that breaks its margin most at the nominal,
+$\max_i \big(m_{los} + \delta_{i,k} - \lvert \hat d_k^{\perp\top} r_{i,k}\rvert\big)$.
+A wall split into many pieces then pushes as one obstacle, not once per piece.
+
 At most the $10$ nearest obstacles are used.
 
 ---
