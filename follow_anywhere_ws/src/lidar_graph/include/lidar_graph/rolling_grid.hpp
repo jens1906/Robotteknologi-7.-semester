@@ -11,8 +11,8 @@
 // compiler vectorises.
 //
 // Hit history
-// Every cell keeps a HitBits word: bit 0 = hit by the newest cloud, bit 1 = the cloud before, ... (32 clouds,
-// ~2.1 s at the L1's 15 Hz). Each cloud shifts the word by one and ORs in whether this cloud hit the cell. Cells
+// Every cell keeps a HitBits word: bit 0 = hit by the newest cloud, bit 1 = the cloud before, ... (64 clouds,
+// ~4.3 s at the L1's 15 Hz). Each cloud shifts the word by one and ORs in whether this cloud hit the cell. Cells
 // the lidar cannot see (inside rangeMin or the robot's body box, beyond rangeMax) are not shifted: a "miss" there is
 // no evidence. Such a cell is forgotten after maxUnseenClouds clouds out of view.
 //
@@ -47,15 +47,15 @@ namespace lidar_graph
 {
 
 // One bit per cloud. Change this one line (and HIT_HISTORY_BITS) for a longer or shorter memory.
-using HitBits = std::uint32_t;
-constexpr int HIT_HISTORY_BITS = 32;
+using HitBits = std::uint64_t;
+constexpr int HIT_HISTORY_BITS = 64;
 
 // Settings of the grid (same names in the yaml).
 struct RollingGridParams
 {
   int gridCells = 128;          // N, cells per side (power of two, multiple of 64): 128 x 0.1 m = 12.8 m
   double cellSize = 0.1;        // m
-  int historyWindow = 32;       // clouds of history used (<= HIT_HISTORY_BITS)
+  int historyWindow = 64;       // clouds of history used (<= HIT_HISTORY_BITS)
   int minCellHits = 2;          // hits in the window before a cell can be alive (1 = no speckle filter)
   int minHold = 5;              // clouds without a hit a cell always survives ...
   double holdFactor = 3.0;      // ... or this times its own hit spacing, ...
@@ -137,7 +137,7 @@ private:
     std::uint32_t count = 0;
   };
 
-  // Per cell, slot order (N * N each). State kept between clouds: history, offsets, unseen, wallMark (8 bytes a cell).
+  // Per cell, slot order (N * N each). State kept between clouds: history, offsets, unseen, wallMark (12 bytes a cell).
   std::unique_ptr<HitBits[]> history;
   std::unique_ptr<std::uint8_t[]> offsetX;   // sub-cell mean in 1/256 of a cell from the cell's lower edge
   std::unique_ptr<std::uint8_t[]> offsetY;

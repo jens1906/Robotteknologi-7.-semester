@@ -15,7 +15,7 @@ bool IsCellAlive(HitBits history, const RollingGridParams & params)
   const HitBits windowMask = window >= HIT_HISTORY_BITS ? ~HitBits{0} : static_cast<HitBits>((HitBits{1} << window) - 1);
   const HitBits bits = history & windowMask;
   const int count = std::popcount(bits);
-  const int gap = std::countr_zero(bits);                          // clouds since the newest hit (32 when none)
+  const int gap = std::countr_zero(bits);                          // clouds since the newest hit (64 when none)
   const int oldest = HIT_HISTORY_BITS - 1 - std::countl_zero(bits);   // age of the oldest hit (-1 when none)
   // Typical spacing of the hits; a single hit has none, then only minHold applies.
   const double interval = count > 1 ? static_cast<double>(oldest - gap) / static_cast<double>(count - 1) : 0.0;

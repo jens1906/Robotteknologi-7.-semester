@@ -31,13 +31,13 @@ lidar_graph:
     maxSkippedClouds: 4         # GUESS: ... at most this many in a row (a lidar that went quiet is not frozen)
 
     # --- memory: rolling bit-history grid in odom (rolling_grid.hpp) ---------------------------------
-    # Against flicker: the L1 gives only ~1400 points per cloud. One bit per cloud (32 clouds = ~2.1 s at 15 Hz).
+    # Against flicker: the L1 gives only ~1400 points per cloud. One bit per cloud (64 clouds = ~4.3 s at 15 Hz).
     # A cell is alive while the clouds since its last hit stay below clamp(holdFactor * its own hit spacing,
     # minHold, maxHold): dense hits clear fast, sparse ones are held longer.
     gridCellSize: 0.1           # m. 0.2 (gridCells 64) was tried: half the new ids and 2.6x faster, but more drops
                                 # (0.0234 vs 0.0168 per object per cloud) and +5 % leader id switches
     gridCells: 128              # cells per side (power of two, >= 64): 128 x 0.1 m = 12.8 m, robot in the middle
-    historyWindow: 32           # clouds of history used (<= 32)
+    historyWindow: 64           # clouds of history used (<= 64)
     minCellHits: 2              # GUESS: hits needed before a cell is alive; 1 = no speckle filter
     minHold: 5                  # GUESS: misses in a row a densely hit cell survives (3 hits then 5 misses = gone)
     holdFactor: 3.0             # GUESS: ... a sparse cell survives this times its hit spacing (every 3rd -> 9)
@@ -51,7 +51,7 @@ lidar_graph:
     maxReach: 3                 # cells, cap of the range-dependent link reach
     minObjectCells: 2           # GUESS: smaller objects are noise near ...
     minObjectCellsFar: 1        # GUESS: ... falling linearly to this at obstacleMaxRange
-    steadyCellHits: 8           # smaller objects are kept when one cell was hit by this many of the last 32 clouds
+    steadyCellHits: 8           # smaller objects are kept when one cell was hit by this many of the last 64 clouds
                                 # (thin poles / chair legs fit in one cell). MEASURED (13 bags) vs 0 = off: 8 and up
                                 # change nothing (drops/s 8.26 vs 8.23, leader id switches 299 vs 299); 4: 8.51, 314.
                                 # minObjectCells 1 instead was worse: drops/s 9.47, 335 switches
