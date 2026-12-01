@@ -23,6 +23,11 @@ To include:
   - somebody overlaps them (crossingIou) and they are too hidden (shared area unknown), or not clearly them (not
     below the accept distance) loseAfterChecks checks in a row; while overlapped the leader is checked every frame,
   - they are missing longer than graceTime (flicker).
+- Probation (probationTime after a FOUND, not after enrolment): the lock is not trusted yet. No views are learned and
+  no negatives added, so a wrong lock poisons nothing. Every verify the other clean people nobody overlaps are
+  compared too; one closer than the followed person by reidMargin and below reidAccept, reidConfirm times in the
+  last reidConfirmWindow checks, takes the lock (switched, a new probation starts). Measured in LeaderLookalike2:
+  a lone look-alike was locked in 0.3 s and the real leader, clearly closer 6 s later, could not take over.
 - Negative bank: while FOLLOWING with a recent strong match, every negativePeriod the other clean people not
   touching the leader are described and remembered (they are surely not the leader), up to negativeBankSize,
   oldest dropped, near-duplicates (noveltyDistance) skipped. Not saved: the people change between sessions.
@@ -81,6 +86,7 @@ LEADER_SETTING_DEFAULTS = {
     'viewsPerGroup': 6,
     'noveltyDistance': 0.315,
     'trustTime': 3.0,
+    'probationTime': 8.0,
     'graceTime': 1.0,
     'lostTime': 10.0,
     'crossingIou': 0.15,
@@ -108,6 +114,7 @@ ENROLLED_EVENT = 'enrolled'
 ENROLL_FAILED_EVENT = 'enroll_failed'
 LOST_EVENT = 'lost'
 FOUND_EVENT = 'found'
+SWITCHED_EVENT = 'switched'
 NO_TRACK_ID = -1
 
 
@@ -141,11 +148,13 @@ class LeaderManager:
         self.lastSearchSeconds = 0.0
         self.lastNegativeSeconds = -math.inf
         self.lastStrongMatchSeconds = -math.inf
+        self.probationEndSeconds = -math.inf
         self.searchStartSeconds = None
         self.absentSinceSeconds = None
         self.lastSeenSeconds = 0.0
         self.badCheckCount = 0
         self.winHistories = {}
+        self.challengerHistories = {}
         self.recentDistancesByTrackId = {}
         self.distanceByTrackId.clear()
         self.sharedAreaByTrackId.clear()
@@ -291,8 +300,12 @@ class LeaderManager:
             self.visibleLeaderTrackId = person.trackId
             return NO_EVENT
         recentlyMatched = nowSeconds - self.lastStrongMatchSeconds <= self.settings.trustTime
-        negativePeople = self.PickNegativePeople(person, detectedPeople, nowSeconds, imageWidth) if recentlyMatched else []
-        descriptions = describePeople([person.trackId] + [negativePerson.trackId for negativePerson in negativePeople])
+        onProbation = nowSeconds < self.probationEndSeconds
+        if onProbation:
+            otherPeople = self.PickChallengers(person, detectedPeople, imageWidth)
+        else:
+            otherPeople = self.PickNegativePeople(person, detectedPeople, nowSeconds, imageWidth) if recentlyMatched else []
+        descriptions = describePeople([person.trackId] + [otherPerson.trackId for otherPerson in otherPeople])
         self.lastVerifySeconds = nowSeconds
         distance, sharedArea = self.FindNearestDistance(descriptions[0], self.viewStack)
         self.RememberDistance(person.trackId, distance, sharedArea, nowSeconds)
@@ -304,13 +317,18 @@ class LeaderManager:
         acceptDistance = self.FindAcceptDistance(gateDistances.get(person.trackId, math.nan))
         if returned and not distance < acceptDistance:
             return self.LoseLeader('not sure after a gap', nowSeconds)
+        if onProbation:
+            challengerPerson = self.FindChallenger(distance, otherPeople, descriptions[1:], detectedPeople, nowSeconds)
+            if challengerPerson is not None:
+                return self.SwitchLeader(challengerPerson, nowSeconds)
         if distance > self.settings.reidDrop or (overlapped and not distance < acceptDistance):
             self.badCheckCount += 1
             if self.badCheckCount >= self.settings.loseAfterChecks:
                 return self.LoseLeader('not sure while overlapped' if overlapped else 'looks different', nowSeconds)
         else:
             self.badCheckCount = 0
-            self.AddNegatives(descriptions[1:], nowSeconds)
+            if not onProbation:
+                self.AddNegatives(descriptions[1:], nowSeconds)
             self.LearnIfSureWhoItIs(person, detectedPeople, descriptions[0], distance, nowSeconds, imageWidth)
         self.reidMargin = self.FindLeadOverOthers(person.trackId, distance, descriptions[0], detectedPeople,
                                                   nowSeconds)
@@ -323,6 +341,37 @@ class LeaderManager:
         return [person for person in detectedPeople
                 if person.trackId != leaderPerson.trackId and CalculateIou(person, leaderPerson) == 0.0
                 and IsCleanView(person, imageWidth, self.settings)]
+
+    def PickChallengers(self, leaderPerson, detectedPeople, imageWidth):
+        return [person for person in detectedPeople
+                if person.trackId != leaderPerson.trackId and not self.IsOverlapped(person, detectedPeople)
+                and IsCleanView(person, imageWidth, self.settings)]
+
+    def FindChallenger(self, leaderDistance, challengerPeople, challengerDescriptions, detectedPeople, nowSeconds):
+        visibleTrackIds = {person.trackId for person in detectedPeople}
+        self.challengerHistories = {trackId: challengerHistory for trackId, challengerHistory
+                                    in self.challengerHistories.items() if trackId in visibleTrackIds}
+        for challengerPerson, description in zip(challengerPeople, challengerDescriptions):
+            challengerDistance, sharedArea = self.FindNearestDistance(description, self.viewStack)
+            self.RememberDistance(challengerPerson.trackId, challengerDistance, sharedArea, nowSeconds)
+            if math.isnan(challengerDistance):
+                continue
+            isWin = (challengerDistance < self.settings.reidAccept
+                     and leaderDistance - challengerDistance >= self.settings.reidMargin)
+            self.challengerHistories.setdefault(challengerPerson.trackId,
+                                                deque(maxlen=self.settings.reidConfirmWindow)).append(isWin)
+        return next((person for person in challengerPeople
+                     if sum(self.challengerHistories.get(person.trackId, ())) >= self.settings.reidConfirm), None)
+
+    def SwitchLeader(self, person, nowSeconds):
+        self.followedTrackId = person.trackId
+        self.visibleLeaderTrackId = person.trackId
+        self.lastStrongMatchSeconds = nowSeconds
+        self.probationEndSeconds = nowSeconds + self.settings.probationTime
+        self.badCheckCount = 0
+        self.challengerHistories.clear()
+        self.eventReason = f'to #{person.trackId}'
+        return SWITCHED_EVENT
 
     def AddNegatives(self, negativeDescriptions, nowSeconds):
         if not negativeDescriptions:
@@ -338,7 +387,10 @@ class LeaderManager:
         recentlyMatched = nowSeconds - self.lastStrongMatchSeconds <= self.settings.trustTime
         if distance < self.settings.reidAccept:
             self.lastStrongMatchSeconds = nowSeconds
-        if not recentlyMatched or self.IsTouched(person, detectedPeople) or not IsCleanView(person, imageWidth, self.settings):
+        onProbation = nowSeconds < self.probationEndSeconds
+        if onProbation or not recentlyMatched or self.IsTouched(person, detectedPeople):
+            return
+        if not IsCleanView(person, imageWidth, self.settings):
             return
         viewGroup = FindViewGroup(person, self.settings)
         if viewGroup != UNKNOWN_GROUP:
@@ -419,10 +471,12 @@ class LeaderManager:
         self.lastVerifySeconds = nowSeconds
         self.lastSeenSeconds = nowSeconds
         self.lastStrongMatchSeconds = nowSeconds
+        self.probationEndSeconds = nowSeconds + self.settings.probationTime
         self.badCheckCount = 0
         self.absentSinceSeconds = None
         self.searchStartSeconds = None
         self.winHistories.clear()
+        self.challengerHistories.clear()
         self.recentDistancesByTrackId.clear()
         return FOUND_EVENT
 
@@ -471,6 +525,7 @@ class LeaderManager:
         self.searchStartSeconds = nowSeconds
         self.lastStrongMatchSeconds = -math.inf
         self.winHistories.clear()
+        self.challengerHistories.clear()
         self.recentDistancesByTrackId.clear()
         self.eventReason = reason
         return LOST_EVENT

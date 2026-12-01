@@ -75,7 +75,7 @@ from perception.body_view import BACK_GROUP, FRONT_GROUP, PARTLY_HIDDEN_GROUP, S
 from perception.coordinate_conversion import (COORDINATE_SETTING_DEFAULTS, BuildCameraModel,
                                               CalculateHorizontalDistance, ConvertDepthImage, PlacePerson)
 from perception.leader_manager import (ENROLL_FAILED_EVENT, ENROLLED_EVENT, ENROLLING_STATE, IDLE_STATE,
-                                       LEADER_SETTING_DEFAULTS, NO_EVENT, NO_TRACK_ID, LeaderManager)
+                                       LEADER_SETTING_DEFAULTS, NO_EVENT, NO_TRACK_ID, SWITCHED_EVENT, LeaderManager)
 from perception.obstacle_mapper import (OBSTACLE_SETTING_DEFAULTS, BuildPersonCircle, FindClosestPointToLine,
                                         FindClosestPointToRobot, MakeFloorPoint, MakeUnknownPoint, PersonCircle)
 from perception.person_detector import PersonDetector
@@ -358,6 +358,9 @@ class PerceptionNode(Node):
         self.get_logger().info(f'LeaderManager: {leaderEvent} {self.leaderManager.eventReason}'.strip())
         if leaderEvent == ENROLL_FAILED_EVENT:
             self.PublishDebugMessage('LeaderManager', f'enrolment failed: {self.leaderManager.eventReason}')
+        if leaderEvent == SWITCHED_EVENT:
+            self.ForgetLeaderPosition()
+            self.PublishDebugMessage('LeaderManager', f'switched {self.leaderManager.eventReason}')
         if leaderEvent == ENROLLED_EVENT:
             try:
                 self.leaderManager.SaveLeader(self.leaderFilePath, self.reidModel.modelTag)
