@@ -43,7 +43,7 @@ perception_node:
     viewsPerGroup: 6                         # GUESS: stored views per group (front, back, side left, side right, partly hidden), calibration + learned
     noveltyDistance: 0.315                   # SCALED from the old OSNet value (0.25) to OSNet-AIN's distance spread: a view closer than this to a stored one of its group is not stored again
     trustTime: 3.0                           # GUESS: s after a strong match (below reidAccept) on the same unbroken track in which views are learned
-    probationTime: 8.0                       # GUESS: s after a FOUND without learning, in which a clearly closer person takes the lock (LeaderLookalike2: real leader showed up 6.2 s after the wrong lock, + 3 checks)
+    probationTime: 5.0                       # CHOSEN (user, after live walk): s after a FOUND without learning, in which a clearly closer person takes the lock (was 8.0 from LeaderLookalike2: real leader 6.2 s after the wrong lock)
     keypointConfidence: 0.5                  # GUESS: keypoint confidence above which a body point counts as visible
     sideRatio: 0.35                          # GUESS: shoulder width below this share of the torso height = seen from the side
     edgeMarginPixels: 8                      # GUESS: px, a box this close to the left/right image edge is cut off: not compared, not learned; a box top this close to the image top = head cut: the ReID crop is not made body-tall

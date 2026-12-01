@@ -86,7 +86,7 @@ LEADER_SETTING_DEFAULTS = {
     'viewsPerGroup': 6,
     'noveltyDistance': 0.315,
     'trustTime': 3.0,
-    'probationTime': 8.0,
+    'probationTime': 5.0,
     'graceTime': 1.0,
     'lostTime': 10.0,
     'crossingIou': 0.15,
