@@ -18,6 +18,7 @@ perception_node:
     reidThreads: 2                           # CPU threads for OSNet (leaves cores for the detector)
     reidDepthMask: cells                     # cells / none: cells = parts of the crop at another depth than the person (someone in front) are not compared
     depthMaskBand: 0.5                       # GUESS: m, pixels this close to the person's torso depth count as the person
+    bodyHeight: 2.0                          # MEASURED: m, a whole body in the ReID crop = focal length * bodyHeight / torso depth; leader box height * distance / fy in the 1130 bags p50 1.86-2.03 (feet cut, so a lower bound)
     leaderFile: ~/.ros/follow_anywhere/perception_leader.npz   # saved leader, always loaded at start; deleted by /perception/clear_leader
 
     # --- leader. Origin of each value: MEASURED = from MOT17 street video (static camera), CHOSEN = picked after a failure
@@ -44,7 +45,7 @@ perception_node:
     trustTime: 3.0                           # GUESS: s after a strong match (below reidAccept) on the same unbroken track in which views are learned
     keypointConfidence: 0.5                  # GUESS: keypoint confidence above which a body point counts as visible
     sideRatio: 0.35                          # GUESS: shoulder width below this share of the torso height = seen from the side
-    edgeMarginPixels: 8                      # GUESS: px, a box this close to the left/right image edge is cut off: not compared, not learned
+    edgeMarginPixels: 8                      # GUESS: px, a box this close to the left/right image edge is cut off: not compared, not learned; a box top this close to the image top = head cut: the ReID crop is not made body-tall
     minimumCropHeightPixels: 96              # GUESS: px, smaller people are not compared or learned (OSNet input is 256 px high)
     graceTime: 1.0                           # CHOSEN: s the followed person may be missing (flicker) before searching
     lostTime: 10.0                           # NEW, untested: s of searching before the state becomes LOST
@@ -52,7 +53,7 @@ perception_node:
     competitorAge: 3.0                       # GUESS: s a visible person's latest distance still counts as a competitor
     loseAfterChecks: 2                       # GUESS: checks in a row that say "different person" before the leader is dropped
     recentDistanceTime: 2.0                  # NEW, untested: s a distance stays printed under a box
-    minimumSharedArea: 0.4                   # GUESS: share of the body visible in both photos needed to compare them; less = unknown (no evidence)
+    minimumSharedArea: 0.25                  # MEASURED (1130 bags, body-aligned crop): share of the body visible in both photos needed to compare them; less = unknown (no evidence). Waist-up behind boxes = 0.31-0.39 of a body; 0.4 made it unknown (follow PartialTrack1 91 -> 72 %), 0.25 gave 99 %
     motionGateSigma: 3.0                     # GUESS: sigmas from the leader's predicted position; while SEARCHING people farther away are no candidates, nearer ones are compared every frame
     swapGateSigma: 4.0                       # GUESS: sigmas; the followed track this far from the prediction = the tracker gave the id to someone else, the leader is dropped at once
     negativeBankSize: 40                     # GUESS: remembered views of other people (surely not the leader); a candidate must be nearer the leader than these by reidMargin
@@ -74,6 +75,7 @@ perception_node:
     depthPatchPixels: 3                      # GUESS: px around each torso keypoint whose depth is used (3 = 7x7 patch)
     minimumDepthSamples: 5                   # GUESS: valid depth pixels needed, else the middle strip of the box, else no position
     minimumValidDepthShare: 0.3              # GUESS: share of the sampled pixels with usable depth, below = no position (person closer than depthMin)
+    shoulderAgreement: 0.3                   # GUESS: m, both shoulder depths this close = both on the person: only they give the depth (hidden hips hit the object in front); else shoulders + hips
 
     # --- velocity (Kalman filter per person, in the odom frame: velocities over the ground) ----------
     kalmanProcessNoise: 1.0                  # GUESS: m/s^2, 1 sigma, how quickly people speed up, stop or turn

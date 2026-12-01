@@ -5,6 +5,12 @@ To include:
   squeezed to the backbone's input size (256x128) and run through the backbone (all people of a frame in one batch).
   The result is a grid of 16x8 cells, each cell 512 numbers describing that patch of the person (top rows head,
   bottom rows feet). Input size, grid and feature size are read from the ONNX file.
+- Body-aligned crop: the box ends where the person is hidden (legs behind a box, feet below the image), so a cut box
+  squeezed to 256x128 put the chest on the rows where stored views have the hips (measured: same track 0.30 -> 1.05
+  when the leader stepped behind boxes). The crop is therefore made as tall as a whole body: from the box top down to
+  box top + focal length * bodyHeight / torso depth, the missing part filled with the ImageNet mean colour (zero after
+  the model's normalisation) and marked not visible. Not done without a torso depth or when the head is cut at the
+  image top (box as before).
 - Visible cells (0..1 per cell): which cells really show this person.
   - Depth mask (reidDepthMask 'cells'): the share of the cell's pixels within depthMaskBand of the person's torso
     depth. Somebody standing in front (or the wall behind) is at another depth and drops out. Invalid depth (0)
@@ -44,6 +50,7 @@ REID_THREADS = 2
 REID_SETTING_DEFAULTS = {
     'reidDepthMask': 'cells',
     'depthMaskBand': 0.5,
+    'bodyHeight': 2.0,
 }
 
 # ReID backbone
@@ -62,6 +69,10 @@ NO_CUDA_PROVIDER_WARNING = 'onnxruntime has no CUDA provider (CPU build or no GP
 # Visible cells
 CELL_DEPTH_MASK = 'cells'
 KEYPOINT_ROW_MARGIN = 1
+
+# Body-aligned crop
+PADDING_COLOR = (124, 116, 104)
+BODY_ALIGNED_TAG = ':bodyAligned'
 
 
 @dataclass
@@ -105,14 +116,15 @@ class ReidModel:
         self.cellCount = self.cellRows * self.cellColumns
         backboneHead = np.load(backbonePath.replace(BACKBONE_FILE_ENDING, HEAD_FILE_ENDING))
         self.headBias = backboneHead['bias'].astype(np.float32)
-        self.modelTag = f'{os.path.basename(backbonePath)}:projected:{self.settings.reidDepthMask}'
+        self.modelTag = f'{os.path.basename(backbonePath)}:projected:{self.settings.reidDepthMask}{BODY_ALIGNED_TAG}'
         if self.fixedBatchSize is not None:
             self.RunBackbone(np.zeros((self.fixedBatchSize, 3, self.inputHeight, self.inputWidth), np.float32))
 
-    def DescribePeople(self, imageBgr, depthMeters, people, torsoDepths):
+    def DescribePeople(self, imageBgr, depthMeters, people, torsoDepths, focalLengthPixels):
         if not people:
             return []
-        cropBounds = [FindCropBounds(imageBgr.shape, person) for person in people]
+        cropBounds = [FindCropBounds(imageBgr.shape, person, torsoDepth, focalLengthPixels, self.settings)
+                      for person, torsoDepth in zip(people, torsoDepths)]
         inputTensor = np.stack([PrepareCrop(imageBgr, bounds, self.inputWidth, self.inputHeight)
                                 for bounds in cropBounds])
         featureMaps = self.RunBackbone(inputTensor)
@@ -130,15 +142,16 @@ class ReidModel:
         return np.concatenate(featureMaps)[:len(inputTensor)]
 
     def FindVisibleCells(self, person, cropBounds, depthMeters, torsoDepth):
-        left, top, right, bottom = cropBounds
-        visibleCells = np.ones((self.cellRows, self.cellColumns), np.float32)
+        left, top, right, bottom, cropBottom = cropBounds
+        keptPixels = np.zeros((cropBottom - top, right - left), np.float32)
+        keptPixels[:bottom - top] = 1.0
         if self.settings.reidDepthMask == CELL_DEPTH_MASK and depthMeters is not None and torsoDepth is not None:
             cropDepths = depthMeters[top:bottom, left:right]
             if cropDepths.size:
-                keptPixels = ((cropDepths <= 0.0) | (np.abs(cropDepths - torsoDepth) <= self.settings.depthMaskBand))
-                visibleCells = cv2.resize(keptPixels.astype(np.float32), (self.cellColumns, self.cellRows),
-                                          interpolation=cv2.INTER_AREA)
-        visibleCells[FindHiddenRows(person, top, bottom, self.settings.keypointConfidence, self.cellRows)] = 0.0
+                keptPixels[:bottom - top] = ((cropDepths <= 0.0)
+                                             | (np.abs(cropDepths - torsoDepth) <= self.settings.depthMaskBand))
+        visibleCells = cv2.resize(keptPixels, (self.cellColumns, self.cellRows), interpolation=cv2.INTER_AREA)
+        visibleCells[FindHiddenRows(person, top, cropBottom, self.settings.keypointConfidence, self.cellRows)] = 0.0
         return visibleCells.reshape(self.cellCount)
 
     def CompareDescriptions(self, query, storedStack, minimumSharedArea):
@@ -158,17 +171,21 @@ class ReidModel:
         return embeddings / np.maximum(np.linalg.norm(embeddings, axis=1, keepdims=True), 1e-9)
 
 
-def FindCropBounds(imageShape, person):
+def FindCropBounds(imageShape, person, torsoDepth, focalLengthPixels, settings):
     imageHeight, imageWidth = imageShape[:2]
     left, top = max(0, int(person.left)), max(0, int(person.top))
     right, bottom = min(imageWidth, int(round(person.right))), min(imageHeight, int(round(person.bottom)))
-    return left, top, right, bottom
+    cropBottom = bottom
+    if torsoDepth and focalLengthPixels and person.top > settings.edgeMarginPixels:
+        cropBottom = max(bottom, int(round(top + focalLengthPixels * settings.bodyHeight / torsoDepth)))
+    return left, top, right, bottom, cropBottom
 
 
 def PrepareCrop(imageBgr, cropBounds, inputWidth, inputHeight):
-    left, top, right, bottom = cropBounds
+    left, top, right, bottom, cropBottom = cropBounds
     cropRgb = cv2.cvtColor(imageBgr[top:bottom, left:right], cv2.COLOR_BGR2RGB)
-    resizedCrop = cv2.resize(cropRgb, (inputWidth, inputHeight))
+    bodyCrop = cv2.copyMakeBorder(cropRgb, 0, cropBottom - bottom, 0, 0, cv2.BORDER_CONSTANT, value=PADDING_COLOR)
+    resizedCrop = cv2.resize(bodyCrop, (inputWidth, inputHeight))
     return (resizedCrop.astype(np.float32) / 255.0).transpose(2, 0, 1)
 
 

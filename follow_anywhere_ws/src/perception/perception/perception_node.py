@@ -141,6 +141,7 @@ class PerceptionNode(Node):
         leaderSettings = {settingName: self.get_parameter(settingName).value for settingName in LEADER_SETTING_DEFAULTS}
         reidSettings = {settingName: self.get_parameter(settingName).value for settingName in REID_SETTING_DEFAULTS}
         reidSettings['keypointConfidence'] = leaderSettings['keypointConfidence']
+        reidSettings['edgeMarginPixels'] = leaderSettings['edgeMarginPixels']
         self.coordinateSettings = SimpleNamespace(
             **{settingName: self.get_parameter(settingName).value for settingName in COORDINATE_SETTING_DEFAULTS},
             keypointConfidence=leaderSettings['keypointConfidence'])
@@ -343,8 +344,10 @@ class PerceptionNode(Node):
         peopleByTrackId = {person.trackId: person for person in detectedPeople}
         torsoDepths = [peoplePositions[trackId].cameraDepth if trackId in peoplePositions else None
                        for trackId in trackIds]
+        focalLengthPixels = self.cameraModel.fy() if self.cameraModel is not None else None
         descriptions = self.reidModel.DescribePeople(imageBgr, depthMeters,
-                                                     [peopleByTrackId[trackId] for trackId in trackIds], torsoDepths)
+                                                     [peopleByTrackId[trackId] for trackId in trackIds], torsoDepths,
+                                                     focalLengthPixels)
         self.reidSecondsInFrame += time.perf_counter() - describeStartSeconds
         self.reidCropCountInFrame += len(trackIds)
         return descriptions

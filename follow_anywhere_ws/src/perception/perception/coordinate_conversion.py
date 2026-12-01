@@ -7,7 +7,7 @@ To include:
 - Camera optical frame -> base_link with the mounting transform (TransformStamped looked up by
   perception_node, applied with tf2_geometry_msgs).
 - A person's depth: median of small patches around both shoulders when they agree (within
-  SHOULDER_AGREEMENT_METERS), not the box centre (that often hits the background), and not the hips first (hidden
+  shoulderAgreement), not the box centre (that often hits the background), and not the hips first (hidden
   hips are still placed by the pose model and their patches hit whatever hides them, e.g. a box in front: the
   position jumped and the leader was dropped). Shoulders missing or disagreeing (side view, one patch off the body):
   shoulders + hips, then the middle strip of the box (partly hidden person). Ignore 0 / out-of-range depth (depthMin..depthMax); no usable depth, or less than
@@ -33,12 +33,12 @@ COORDINATE_SETTING_DEFAULTS = {
     'depthPatchPixels': 3,
     'minimumDepthSamples': 5,
     'minimumValidDepthShare': 0.3,
+    'shoulderAgreement': 0.3,
 }
 
 # Depth image
 DEPTH_SCALES = {'16UC1': 0.001, 'mono16': 0.001, '32FC1': 1.0}
 SHOULDER_KEYPOINTS = (LEFT_SHOULDER, RIGHT_SHOULDER)
-SHOULDER_AGREEMENT_METERS = 0.3
 TORSO_KEYPOINTS = (LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP)
 
 # Fallback strip of the box (shares of its width and height)
@@ -136,7 +136,7 @@ def AreShouldersAgreeing(shoulderDepths, settings):
         return False
     if sum(patchDepths.size for patchDepths in shoulderDepths) < settings.minimumDepthSamples:
         return False
-    return abs(float(np.median(shoulderDepths[0])) - float(np.median(shoulderDepths[1]))) <= SHOULDER_AGREEMENT_METERS
+    return abs(float(np.median(shoulderDepths[0])) - float(np.median(shoulderDepths[1]))) <= settings.shoulderAgreement
 
 
 def CutPatch(depthMeters, centerX, centerY, patchPixels):

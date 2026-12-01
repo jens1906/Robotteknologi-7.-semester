@@ -87,7 +87,7 @@ LEADER_SETTING_DEFAULTS = {
     'competitorAge': 3.0,
     'loseAfterChecks': 2,
     'recentDistanceTime': 2.0,
-    'minimumSharedArea': 0.4,
+    'minimumSharedArea': 0.25,
     'motionGateSigma': 3.0,
     'swapGateSigma': 4.0,
     'negativeBankSize': 40,
