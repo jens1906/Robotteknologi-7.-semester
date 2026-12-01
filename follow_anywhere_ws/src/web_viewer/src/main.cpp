@@ -237,8 +237,8 @@ public:
     max_points_ = declare_parameter<int>("max_points", 40000);
     max_array_ = declare_parameter<int>("max_array", 64);
     pair_buffer_ = declare_parameter<int>("pair_buffer", 30);
-    img_opt_.jpeg_quality = declare_parameter<int>("jpeg_quality", 70);
-    img_opt_.max_width = declare_parameter<int>("max_width", 960);
+    img_opt_.jpeg_quality = declare_parameter<int>("jpeg_quality", 50);
+    img_opt_.max_width = declare_parameter<int>("max_width", 640);
     img_opt_.depth_max_m = declare_parameter<double>("depth_max_m", 6.0);
     defaults_ = declare_parameter<std::vector<std::string>>(
       "default_topics",
