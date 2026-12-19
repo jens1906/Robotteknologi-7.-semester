@@ -87,6 +87,25 @@ TEST(CloudFilter, RemovesFloorBodyAndFarPoints)
   EXPECT_DOUBLE_EQ(out[0].y, 0.5);
 }
 
+TEST(CloudFilter, DropsSwingingFeetKeepsObstacleInFront)
+{
+  FilterParams p;
+  GroundPlane flat;
+  flat.heightAtOrigin = -0.38;
+  std::vector<Point3> cloud = {
+    {0.35, 0.15, -0.23},
+    {0.35, -0.15, -0.23},
+    {0.35, 0.0, -0.23},
+    {0.35, 0.15, 0.2},
+    {0.44, 0.15, -0.23},
+  };
+  const auto out = FilterCloud(cloud, p, flat);
+  ASSERT_EQ(out.size(), 3u);
+  EXPECT_DOUBLE_EQ(out[0].y, 0.0);
+  EXPECT_DOUBLE_EQ(out[1].y, 0.15);
+  EXPECT_DOUBLE_EQ(out[2].x, 0.44);
+}
+
 // A floor tilted 3 deg (body pitched) with 2 cm noise out to 6 m, and a 0.5 m box standing on it at 4 m.
 // Checks the floor plane fit (GroundEstimator): the tilt and height are found, the tilted floor is removed
 // everywhere and the box points are kept.

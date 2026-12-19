@@ -83,8 +83,11 @@ struct FilterParams
   double groundHeight = 0.10;       // m above the floor plane that still counts as floor
   double maxHeight = 1.9;           // m above the floor plane; higher points are ignored
   Point2 bodyMin{-0.45, -0.2};      // base_link box of the robot's own body
-  Point2 bodyMax{0.45, 0.2};
-  double rangeMin = 0.35;
+  Point2 bodyMax{0.30, 0.2};
+  Point2 footMin{0.30, 0.06};
+  Point2 footMax{0.42, 0.2};
+  double footMaxHeight = 0.30;
+  double rangeMin = 0.30;
   double rangeMax = 6.0;
 };
 

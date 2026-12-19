@@ -54,6 +54,9 @@ inline PipelineParams DeclarePipelineParameters(rclcpp::Node & node)
   DeclareNodeParameter(node, "maxHeight", filterParams.maxHeight);
   DeclareNodeParameter(node, "bodyBoxMin", filterParams.bodyMin.x, filterParams.bodyMin.y);
   DeclareNodeParameter(node, "bodyBoxMax", filterParams.bodyMax.x, filterParams.bodyMax.y);
+  DeclareNodeParameter(node, "footBoxMin", filterParams.footMin.x, filterParams.footMin.y);
+  DeclareNodeParameter(node, "footBoxMax", filterParams.footMax.x, filterParams.footMax.y);
+  DeclareNodeParameter(node, "footMaxHeight", filterParams.footMaxHeight);
   DeclareNodeParameter(node, "rangeMin", filterParams.rangeMin);
   DeclareNodeParameter(node, "obstacleMaxRange", filterParams.rangeMax);
 

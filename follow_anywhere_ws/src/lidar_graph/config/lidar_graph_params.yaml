@@ -21,8 +21,11 @@ lidar_graph:
     groundHeight: 0.10          # MEASURED: m above the plane that counts as floor (99 % of the floor is within 8.6 cm)
     maxHeight: 1.9              # GUESS: m above the floor; higher (ceilings, overhangs) is ignored
     bodyBoxMin: [-0.45, -0.2]   # COPIED from the Gazebo lidar emulator: base_link box of the robot itself
-    bodyBoxMax: [0.45, 0.2]
-    rangeMin: 0.35              # COPIED: Unitree crops the body out to about this
+    bodyBoxMax: [0.30, 0.2]
+    footBoxMin: [0.30, 0.06]
+    footBoxMax: [0.42, 0.2]
+    footMaxHeight: 0.30
+    rangeMin: 0.30              # COPIED: Unitree crops the body out to about this
     obstacleMaxRange: 6.0       # COPIED: m, farther points are ignored
 
     # --- cloud gate --------------------------------------------------------------------------------

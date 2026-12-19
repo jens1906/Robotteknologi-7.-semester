@@ -63,6 +63,12 @@ bool IsInBody(double x, double y, const FilterParams & params)
   return x >= params.bodyMin.x && x <= params.bodyMax.x && y >= params.bodyMin.y && y <= params.bodyMax.y;
 }
 
+bool IsInFootZone(double x, double y, double heightAboveFloor, const FilterParams & params)
+{
+  return x >= params.footMin.x && x <= params.footMax.x && std::abs(y) >= params.footMin.y &&
+         std::abs(y) <= params.footMax.y && heightAboveFloor < params.footMaxHeight;
+}
+
 // True when x, y and z are all real numbers. The Go2 sends NaN for beams that hit nothing.
 bool IsFinitePoint3(const Point3 & point)
 {
@@ -254,7 +260,7 @@ std::vector<Point2> FilterCloud(const std::vector<Point3> & cloud, const FilterP
       continue;
     }
     // Drop the robot's own body.
-    if (IsInBody(point.x, point.y, params)) {
+    if (IsInBody(point.x, point.y, params) || IsInFootZone(point.x, point.y, heightAboveFloor, params)) {
       continue;
     }
     // Drop points too close (noise next to the sensor) or too far (sparse and not relevant).
