@@ -146,7 +146,8 @@ struct Obstacle {
       Eigen::Vector2d::Zero(); // velocity in Cartesian coordinates (vx, vy)
   double pos_std = 0.0;        // standard deviation of the obstacle position
   double vel_std = 0.0;
-  double spd = 0.0; // speed of the obstacle
+  double spd = 0.0;       // speed of the obstacle
+  bool is_person = false; // may start moving at any time, also while standing
   bool is_wall = false; // straight wall piece from wall_a to wall_b
   Eigen::Vector2d wall_a = Eigen::Vector2d::Zero();
   Eigen::Vector2d wall_b = Eigen::Vector2d::Zero();
@@ -228,6 +229,7 @@ Obstacle from_obstacle(const PerceptionObstacle &obstacle) {
   obs.vel_std = obstacle.velocity_uncertainty;
   obs.pos_std = obstacle.position_uncertainty;
   obs.spd = obs.vel.norm();
+  obs.is_person = obstacle.is_person;
   obs.wall_a = Eigen::Vector2d(obstacle.wall_start.x, obstacle.wall_start.y);
   obs.wall_b = Eigen::Vector2d(obstacle.wall_end.x, obstacle.wall_end.y);
   obs.is_wall = obstacle.is_wall && obs.wall_a.allFinite() &&
@@ -280,10 +282,16 @@ private:
   // The margins are tuned for one point, a circle of radius length/2; with three
   // points they shrink by the difference, so the robot may come closer sideways
   // while its ends keep their clearance.
+  // The hard margin is not shrunk: it keeps hard_clearance between the actual
+  // body and the obstacle, measured from the point whose part of the body
+  // reaches farthest (an end point, out to its corners). The points share one
+  // hard margin, so the centre point keeps a little more than that sideways.
   double robot_length = 0.70;
   double robot_width = 0.31;
-  double body_point_offset = 0.0;  // derived
-  double body_margin_shrink = 0.0; // derived
+  double hard_clearance = 0.05;     // [m] body to obstacle, three points
+  double body_point_offset = 0.0;   // derived
+  double body_margin_shrink = 0.0;  // derived
+  double body_point_radius = 0.0;   // derived: end point to its corners
   rclcpp::Time leader_stamp;
 
   // The robot does not move for commands below the deadband (vx, vy, wz; fitted
@@ -295,6 +303,10 @@ private:
   Command cmd;
 
   bool moving = false;
+
+  // [s] older fused obstacles: stand still, there is no picture of the
+  // surroundings to plan in.
+  double max_obstacle_age = 0.5;
 
   double dt; // model step; the lidar period is close to it (15 Hz)
   double last_tick = 0.0;
@@ -368,11 +380,12 @@ public:
     search_lead = declare_parameter("search_lead", search_lead);
     robot_length = declare_parameter("robot_length", robot_length);
     robot_width = declare_parameter("robot_width", robot_width);
+    hard_clearance = declare_parameter("hard_clearance", hard_clearance);
     if (USE_THREE_POINTS) {
       body_point_offset = std::max(0.0, (robot_length - robot_width) / 2.0);
-      body_margin_shrink =
-          robot_length / 2.0 - std::hypot(robot_length / 2.0 - body_point_offset,
-                                          robot_width / 2.0);
+      body_point_radius = std::hypot(robot_length / 2.0 - body_point_offset,
+                                     robot_width / 2.0);
+      body_margin_shrink = robot_length / 2.0 - body_point_radius;
     }
     const double rate = declare_parameter("rate", 15.0);
     dt = 1.0 / rate;
@@ -477,6 +490,17 @@ public:
     last_tick = time_now();
     take_answer(); // newest nominal for the build
 
+    if (!obstacles_fresh()) {
+      RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 2000,
+          "No fresh fused obstacles (%.2f s old), standing still.",
+          obstacles_stamp.nanoseconds() == 0 ? INFINITY
+                                             : message_age(obstacles_stamp));
+      cmd = Command();
+      send_command();
+      return;
+    }
+
     if (!build_qp()) {
       RCLCPP_WARN(get_logger(), "OSQP setup or update failed.");
       last_path_valid = false;
@@ -500,6 +524,8 @@ public:
       return;
     }
     read_answer(*solver);
+    if (!obstacles_fresh()) // went stale while solving
+      cmd = Command();
     if (!qp.flip())
       answer_timer->cancel();
     send_command();
@@ -552,6 +578,11 @@ public:
   void stop() {
     send(API_STOP_MOVE);
     moving = false;
+  }
+
+  bool obstacles_fresh() {
+    return obstacles_stamp.nanoseconds() != 0 &&
+           message_age(obstacles_stamp) <= max_obstacle_age + dt;
   }
 
   // Seconds from the perception image to when the command takes effect (one
@@ -646,9 +677,9 @@ public:
       return static_cast<OSQPInt>(l.size() - 1);
     };
 
-    const Eigen::Vector2d Q = Eigen::Vector2d(8.0, 0.5);
-    const Eigen::Vector3d R = Eigen::Vector3d(5.0, 5.0, 1.0);
-    const Eigen::Vector3d S = Eigen::Vector3d(4.0, 4.0, 0.5);
+    const Eigen::Vector2d Q = Eigen::Vector2d(8.0, 1.5);
+    const Eigen::Vector3d R = Eigen::Vector3d(25.0, 30.0, 1.0);
+    const Eigen::Vector3d S = Eigen::Vector3d(50.0, 80.0, 0.5);
 
     Eigen::Vector3d u_prev = Eigen::Vector3d::Zero();
     if (last_path_valid)
@@ -658,10 +689,12 @@ public:
     Eigen::Vector2d p = Eigen::Vector2d::Zero();
     double t = 0.0;
 
-    double hard_margin = 0.3 - body_margin_shrink;
-    // Margins from the centre for one point; three points shrink them (see
-    // robot_length).
+    // Margins from the centre for one point. Three points shrink the soft one
+    // and set the hard one to hard_clearance from the body (see robot_length).
     double soft_margin = 0.5 - body_margin_shrink;
+    double hard_margin =
+        USE_THREE_POINTS ? body_point_radius + hard_clearance : 0.3;
+    soft_margin = std::max(soft_margin, hard_margin);
     double leader_margin = 1.5;
     double margin_cost = 20.0;
     double margin_cost_linear = 5.0;
@@ -669,8 +702,8 @@ public:
     double hard_cost_quadratic = 1000.0;
     double hard_cost_linear = 1000.0;
     double max_vel_margin = 0.5; // cap on uncertainty growth along the horizon
+    double person_start_speed = 0.5; // a standing person may start this fast
     double min_sector_speed = 0.1; // below this the nominal has no direction
-    double max_obstacle_age = 0.5;
 
     double los_margin = 1.0;
     double los_cost_linear = 10.0;
@@ -687,13 +720,8 @@ public:
     // same tick).
     const bool use_search = !use_leader && prepare_search_ref();
 
-    int num_obstacles = obstacles.size;
+    const int num_obstacles = obstacles.size; // fresh, tick() checks
     const double obs_age = message_age(obstacles_stamp);
-    if (num_obstacles > 0 && obs_age > max_obstacle_age + dt) {
-      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
-                           "Obstacles are %.2f s old, ignoring them.", obs_age);
-      num_obstacles = 0;
-    }
 
     std::array<double, 6> leader_arr = {leader.pos.x(), leader.pos.y(),
                                         leader.vel.x(), leader.vel.y(),
@@ -701,8 +729,8 @@ public:
     leader_arr[0] += leader_arr[2] * leader_age;
     leader_arr[1] += leader_arr[3] * leader_age;
     std::array<double, 4> speed_limit = {
-        0.5, 0.2, 0.0,
-        0.5}; // full_vision, partial_vision, poor_vision, heading_limit
+        1.5, 0.5, 0.0,
+        1.0}; // full_vision, partial_vision, poor_vision, heading_limit
     const double v_ref =
         speed_limit[0]; // search path sampled at v_ref*dt*(k+1)
 
@@ -743,7 +771,7 @@ public:
         if (abs_dir < 1.4) { // +/- 80 degrees full vision
           A_c.emplace_back(add_row(-speed_limit[2], speed_limit[0]), ui(0, k),
                            1.0); // vx limit
-          A_c.emplace_back(add_row(-speed_limit[0], speed_limit[0]), ui(1, k),
+          A_c.emplace_back(add_row(-speed_limit[1], speed_limit[1]), ui(1, k),
                            1.0); // vy limit
         } else if (abs_dir <
                    2.3) { // +/- 130 degrees partial vision 100%-60% vision
@@ -890,6 +918,12 @@ public:
         }
       }
 
+      // Line of sight: per step only the point that breaks its margin most on
+      // each side, so a wall in many pieces pushes as one obstacle.
+      std::array<int, 2> worst_los_row = {-1, -1};
+      std::array<double, 2> worst_los_violation = {
+          -std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity()};
       for (int i = 0; i < MAX_OBSTACLES; ++i) {
         P_c.emplace_back(si(i, k), si(i, k),
                          margin_cost); // cost for soft margin
@@ -913,8 +947,13 @@ public:
           const Eigen::Vector2d ab =
               obs_vel * look_ahead; // swept segment a -> a+ab
           const double ab2 = ab.squaredNorm();
+          // People grow their margin even while standing; other obstacles
+          // only while moving.
+          double growth_speed = obs.vel.isZero() ? 0.0 : obs.vel_std;
+          if (obs.is_person)
+            growth_speed = std::max(obs.vel_std, person_start_speed);
           double obs_margin =
-              obs.pos_std + std::min(obs.vel_std * t_pred, max_vel_margin);
+              obs.pos_std + std::min(growth_speed * t_pred, max_vel_margin);
 
           // Half-plane dir.(point - x) >= margin for a robot point at pos.
           auto obstacle_half_plane = [&](const Eigen::Vector2d &pos) {
@@ -992,6 +1031,17 @@ public:
               A_c.emplace_back(los_row, xi(0, k + 1), -m(0));
               A_c.emplace_back(los_row, xi(1, k + 1), -m(1));
               A_c.emplace_back(los_row, l_ik, 1.0);
+
+              const int side_index = off > 0.0 ? 1 : 0;
+              const double violation = los_margin_i - std::abs(off);
+              if (violation > worst_los_violation[side_index]) {
+                if (worst_los_row[side_index] >= 0)
+                  l[worst_los_row[side_index]] = -OSQP_INFTY;
+                worst_los_violation[side_index] = violation;
+                worst_los_row[side_index] = los_row;
+              } else {
+                l[los_row] = -OSQP_INFTY;
+              }
             } else {
               int los_row =
                   add_row(-OSQP_INFTY, OSQP_INFTY); // dummy, keeps sparsity fixed
