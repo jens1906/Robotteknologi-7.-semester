@@ -184,12 +184,17 @@ private:
   // optimum is ~1/3 of v_ref; with the lead the robot drives at the speed limits, as when
   // following. Near the path end the reference clamps to the end, so it still stops there.
   double search_lead = 0.8;
-  double robot_length = 0.70;
-  double robot_width = 0.31;
-  double body_point_offset = 0.0;
-  double body_margin_shrink = 0.0;
+  double body_front = 0.332;
+  double body_rear = 0.366;
+  double body_half_width = 0.162;
+  double hard_clearance = 0.05;
+  double soft_margin = 0.369;
+  double front_point_offset = 0.0;
+  double back_point_offset = 0.0;
+  double hard_margin = 0.0;
   std::vector<double> deadband = {0.04, 0.06, 0.04};
   std::vector<double> deadband_weight = {1.0, 1.8, 0.04};
+  bool los_enabled = true;
   rclcpp::Time leader_stamp;
 
   Command cmd;
@@ -264,16 +269,23 @@ public:
     search_heading_weight =
         declare_parameter("search_heading_weight", search_heading_weight);
     search_lead = declare_parameter("search_lead", search_lead);
-    robot_length = declare_parameter("robot_length", robot_length);
-    robot_width = declare_parameter("robot_width", robot_width);
-    body_point_offset = std::max(0.0, (robot_length - robot_width) / 2.0);
-    body_margin_shrink =
-        robot_length / 2.0 -
-        std::hypot(robot_length / 2.0 - body_point_offset, robot_width / 2.0);
+    body_front = declare_parameter("body_front", body_front);
+    body_rear = declare_parameter("body_rear", body_rear);
+    body_half_width = declare_parameter("body_half_width", body_half_width);
+    hard_clearance = declare_parameter("hard_clearance", hard_clearance);
+    soft_margin = declare_parameter("soft_margin", soft_margin);
+    const double centre_half_length = std::max(body_front, body_rear) / 3.0;
+    front_point_offset = (body_front + centre_half_length) / 2.0;
+    back_point_offset = (body_rear + centre_half_length) / 2.0;
+    hard_margin =
+        std::hypot(centre_half_length, body_half_width) + hard_clearance;
+    if (hard_margin >= soft_margin)
+      throw std::invalid_argument("soft_margin must be larger than the hard margin");
     deadband = declare_parameter("deadband", deadband);
     deadband_weight = declare_parameter("deadband_weight", deadband_weight);
     if (deadband.size() != 3 || deadband_weight.size() != 3)
       throw std::invalid_argument("deadband, deadband_weight: need vx, vy, wz");
+    los_enabled = declare_parameter("los_enabled", los_enabled);
     const double rate = declare_parameter("rate", 15.0);
     dt = 1.0 / rate;
     timer = create_wall_timer(duration<double>(dt),
@@ -364,6 +376,8 @@ public:
   }
 
   void timer_callback() {
+    RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 5000, "LOS %s",
+                         los_enabled ? "on" : "off");
     compute_command();
 
     if (cmd.is_valid()) {
@@ -499,8 +513,6 @@ public:
     Eigen::Vector2d p = Eigen::Vector2d::Zero();
     double t = 0.0;
 
-    double hard_margin = 0.3 - body_margin_shrink;
-    double soft_margin = 0.5 - body_margin_shrink;
     double leader_margin = 1.5;
     double margin_cost = 20.0;
     double margin_cost_linear = 5.0;
@@ -779,7 +791,7 @@ public:
 
           const Eigen::Vector2d heading_dir(std::cos(t), std::sin(t));
           const Eigen::Vector2d heading_normal(-heading_dir.y(), heading_dir.x());
-          for (const double offset : {body_point_offset, -body_point_offset}) {
+          for (const double offset : {front_point_offset, -back_point_offset}) {
             const HalfPlane end = obstacle_half_plane(p + offset * heading_dir);
             const double turn = offset * end.dir.dot(heading_normal);
             const int end_row =
@@ -801,7 +813,7 @@ public:
           obs_pos(1) -= p(1);
 
           const double along = leader_dir.dot(obs_pos);
-          if ((use_leader || use_search) && std::isfinite(along) &&
+          if (los_enabled && (use_leader || use_search) && std::isfinite(along) &&
               along > 0.0 && along < leader_dist) {
             const Eigen::Vector2d n_left(-leader_dir(1), leader_dir(0));
             const double off = n_left.dot(obs_pos);

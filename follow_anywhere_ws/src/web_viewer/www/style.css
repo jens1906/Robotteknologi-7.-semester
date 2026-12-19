@@ -43,6 +43,11 @@ body { margin: 0; display: flex; height: 100vh; background: var(--bg); color: va
 #navigation-button.active { color: var(--ok); border-color: var(--ok); }
 #navigation-button.bad { color: var(--bad); }
 #navigation-button:disabled { opacity: 0.5; cursor: default; }
+#los-button { padding: 4px 8px; color: #111418; border: 1px solid var(--line); border-radius: 4px;
+  cursor: pointer; font-size: 12px; font-weight: 600; }
+#los-button.los-on { background: var(--ok); }
+#los-button.los-off { background: var(--bad); }
+#los-button:disabled { opacity: 0.75; cursor: default; }
 .mark { padding: 4px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--line);
   border-radius: 4px; cursor: pointer; font-size: 12px; }
 .mark:hover:not(:disabled) { border-color: var(--bad); }

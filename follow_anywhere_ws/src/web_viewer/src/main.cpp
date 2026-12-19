@@ -13,6 +13,7 @@
 //     (answers for the evaluation report: -1 = not answered, 0 = no, 1 = yes)
 //   {"op":"mark_event","event_type":"collision|wrong_leader","note":"..."}
 //   {"op":"navigation_start"}   {"op":"navigation_stop"}
+//   {"op":"los","enabled":0|1}   (only while navigation is off and no bag records)
 // Server -> browser:
 //   text   {"op":"hello","defaults":[...]}
 //   text   {"op":"topics","topics":[["/x","pkg/msg/T"],...]}
@@ -23,11 +24,13 @@
 //   text   {"op":"mark_result","success":true,"message":"..."}   (mark_event)
 //   text   {"op":"recording","state":"idle|starting|recording|finishing|saving","name":"...","elapsed":s,"error":"..."}
 //   text   {"op":"navigation","state":"off|on|stopping","error":"..."}
+//   text   {"op":"los","enabled":true|false}
 //   binary [u8 kind][u8 0][u16le topic_len][topic][pad to 4][payload]
 //          kind 1 = JPEG, 2 = PNG, 3 = float32 x,y,z,intensity points
 //          kind 1 and 2 start the payload with [u32 sec][u32 nanosec] of the
 //          image header stamp
 
+#include <atomic>
 #include <chrono>
 #include <cctype>
 #include <csignal>
@@ -340,6 +343,7 @@ private:
     refresh_topics(true, s);
     s->send(recording_state(), false, false);
     s->send(navigation_state(), false, false);
+    s->send(los_state(), false, false);
   }
 
   void on_close(const SessionPtr & s)
@@ -387,6 +391,10 @@ private:
     }
     if (op == "navigation_stop") {
       stop_navigation();
+      return;
+    }
+    if (op == "los") {
+      set_los(json_field(msg, "enabled") == "1");
       return;
     }
     auto topic = json_field(msg, "topic");
@@ -603,7 +611,7 @@ private:
       std::strftime(stamp, sizeof(stamp), "%m%d_%H%M", std::localtime(&now));
       std::error_code ec;
       std::filesystem::create_directories(bag_directory_, ec);
-      auto path = free_path(bag_directory_, std::string("recording_") + stamp);
+      auto path = free_path(bag_directory_, "recording_" + los_tag() + "_" + stamp);
 
       pid_t pid;
       int err = spawn_process_group({"ros2", "bag", "record", "-o", path.string(),
@@ -726,7 +734,7 @@ private:
       } else if (!std::filesystem::exists(record_path_ / "metadata.yaml")) {
         error = "bag was not finalised, no metadata.yaml in " + record_name_;
       } else if (!record_title_.empty()) {
-        auto target = free_path(bag_directory_, record_title_ + "_" + record_stamp_);
+        auto target = free_path(bag_directory_, record_title_ + "_" + los_tag() + "_" + record_stamp_);
         std::error_code ec;
         std::filesystem::rename(record_path_, target, ec);
         if (ec) {
@@ -794,7 +802,8 @@ private:
       if (navigation_state_ != "off") {return;}
       finished = std::move(navigation_thread_);
       pid_t pid;
-      int err = spawn_process_group({"ros2", "run", "navigation_cpp", "follow_leader_cpp"}, pid);
+      int err = spawn_process_group({"ros2", "run", "navigation_cpp", "follow_leader_cpp", "--ros-args",
+          "-p", los_enabled_ ? "los_enabled:=true" : "los_enabled:=false"}, pid);
       if (err != 0) {
         error = std::string("cannot start navigation: ") + std::strerror(err);
         navigation_error_ = error;
@@ -851,6 +860,27 @@ private:
     }
     if (!error.empty()) {report_error("Navigation", error);}
     broadcast(navigation_state());
+  }
+
+  void set_los(bool enabled)
+  {
+    {
+      std::scoped_lock lk(navigation_mtx_, record_mtx_);
+      if (navigation_state_ != "off" || record_state_ != "idle") {return;}
+      los_enabled_ = enabled;
+      RCLCPP_INFO(get_logger(), "LOS %s for the next navigation run", enabled ? "on" : "off");
+    }
+    broadcast(los_state());
+  }
+
+  std::string los_tag()
+  {
+    return los_enabled_ ? "LOSon" : "LOSoff";
+  }
+
+  Payload los_state()
+  {
+    return text(std::string("{\"op\":\"los\",\"enabled\":") + (los_enabled_ ? "true" : "false") + "}");
   }
 
   Payload navigation_state()
@@ -1137,6 +1167,7 @@ private:
   std::chrono::steady_clock::time_point navigation_stop_;
   pid_t navigation_pid_ = -1;
   std::thread navigation_thread_;
+  std::atomic<bool> los_enabled_{true};
 
   std::unique_ptr<Server> server_;
 };

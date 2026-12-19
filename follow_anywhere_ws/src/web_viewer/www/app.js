@@ -16,6 +16,7 @@ let recording = { state: 'idle', since: 0, name: '', error: '' };
 let markCounts = { collision: 0, wrong_leader: 0 };
 let markNotice = { text: '', until: 0 };
 let navigation = { state: 'off', error: '' };
+let losEnabled = true;
 
 // ------------------------------------------------------------- connection
 
@@ -82,6 +83,10 @@ function onText(m) {
       navigation = { state: m.state, error: m.error };
       updateNavigationButton();
       break;
+    case 'los':
+      losEnabled = m.enabled;
+      updateLosButton();
+      break;
     case 'mark_result':
       markNotice = { text: m.message, until: performance.now() + 3000 };
       updateRecordInfo();
@@ -100,6 +105,18 @@ function updateNavigationButton() {
   b.className = navigation.state === 'on' ? 'active' : navigation.error ? 'bad' : '';
   b.title = navigation.error || 'Starts and stops ros2 run navigation_cpp follow_leader_cpp';
   b.disabled = !connected || navigation.state === 'stopping';
+  updateLosButton();
+}
+
+$('#los-button').onclick = () => send({ op: 'los', enabled: losEnabled ? 0 : 1 });
+
+function updateLosButton() {
+  const b = $('#los-button');
+  const connected = ws && ws.readyState === WebSocket.OPEN;
+  b.textContent = losEnabled ? 'LOS on' : 'LOS off';
+  b.className = losEnabled ? 'los-on' : 'los-off';
+  b.title = 'Line of sight in navigation. Choose before starting navigation and recording; saved in the bag name';
+  b.disabled = !connected || navigation.state !== 'off' || recording.state !== 'idle';
 }
 
 $('#record-button').onclick = () => {
@@ -158,6 +175,7 @@ function onRecording(m) {
   b.disabled = m.state !== 'idle' && m.state !== 'recording';
   if (m.state !== 'recording') $('#stop-form').hidden = true;
   updateMarkButtons();
+  updateLosButton();
   updateRecordInfo();
 }
 
