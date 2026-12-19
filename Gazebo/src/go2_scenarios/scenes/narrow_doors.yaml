@@ -1,0 +1,35 @@
+# Narrow doors: a 4 m wide hall split by three walls, each with one door, narrower
+# every time and offset sideways so the robot has to weave. The leader walks through
+# all three and stands at the end. Tests how the robot's footprint is modelled: the
+# Go2 is 0.31 m wide, so all doors fit it, but a round footprint of radius 0.35 m
+# does not fit the last two.
+#
+#  y=2   +--------------+--------------+--------------+--------+
+#        |              |              |              |        |
+#        |            1.0 m          |            0.75 m     L |  L: leader stops at (18, 0)
+#  Go2 > |  leader ->   |            0.85 m           |        |
+#        |              |              |              |        |
+#  y=-2  +--------------+--------------+--------------+--------+
+#       x=-2            4              9             14       20
+
+static:
+  - {type: wall, name: hall_north, from: [-2, 2], to: [20, 2], height: 2.5}
+  - {type: wall, name: hall_south, from: [-2, -2], to: [20, -2], height: 2.5}
+  - {type: wall, name: hall_west, from: [-2, -2], to: [-2, 2], height: 2.5}
+  - {type: wall, name: hall_east, from: [20, -2], to: [20, 2], height: 2.5}
+  # Door 1 at x=4: 1.0 m, y 0.0 .. 1.0
+  - {type: wall, name: wall_1_south, from: [4, -2], to: [4, 0.0], height: 2.5}
+  - {type: wall, name: wall_1_north, from: [4, 1.0], to: [4, 2], height: 2.5}
+  # Door 2 at x=9: 0.85 m, y -0.925 .. -0.075
+  - {type: wall, name: wall_2_south, from: [9, -2], to: [9, -0.925], height: 2.5}
+  - {type: wall, name: wall_2_north, from: [9, -0.075], to: [9, 2], height: 2.5}
+  # Door 3 at x=14: 0.75 m, y 0.125 .. 0.875
+  - {type: wall, name: wall_3_south, from: [14, -2], to: [14, 0.125], height: 2.5}
+  - {type: wall, name: wall_3_north, from: [14, 0.875], to: [14, 2], height: 2.5}
+
+people:
+  - name: leader
+    path: [[1.5, 0], [2.5, 0.5], [5.5, 0.5], [7.5, -0.5], [10.5, -0.5], [12.5, 0.5], [15.5, 0.5], [18, 0]]
+    mode: once
+    speed: 0.5
+    start_delay: 15
