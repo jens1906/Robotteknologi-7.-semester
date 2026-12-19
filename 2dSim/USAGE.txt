@@ -107,8 +107,9 @@ ROBOT INTERFACE (what robot code sees)
   TF: ros2 launch go2_bringup go2_tf.launch.py (from follow_anywhere_ws),
   same as on the robot and the Gazebo sim.
 
-  Not emulated: /lowstate, /utlidar/cloud*, /utlidar/imu, cameras, video.
-  Use the Gazebo sim when you need those.
+  Not emulated: /lowstate, /utlidar/cloud, /utlidar/cloud_deskewed, /utlidar/imu,
+  cameras, video. /utlidar/cloud_base comes from fake_cloud (below). Use the Gazebo
+  sim when you need the others.
 
 
 FAKE PERCEPTION (takes the place of the perception stack)
@@ -176,6 +177,58 @@ FAKE PERCEPTION (takes the place of the perception stack)
   the sim's internals.
 
 
+FAKE LIDAR CLOUD (for the real lidar nodes: lidar_graph, lidar_obstacles)
+  fake_cloud publishes /utlidar/cloud_base (sensor_msgs/PointCloud2, base_link, 15 Hz,
+  the robot's 32-byte layout: x y z intensity float32, ring uint16, time float32), made
+  from the ground truth, so lidar_graph runs unchanged on the 2D worlds. The model is
+  measured on the robot (RosBag go2_all_topics_6_10_11_28, which has /utlidar/cloud and
+  /utlidar/cloud_base of the same scans, and two 2026-11-20 bags):
+  - world: every shape extruded to its scene height (box size z, cylinder length, wall
+    height; people 1.75 m) on a flat floor; rays hit their sides and the tops of objects
+    lower than the sensor
+  - L1 at its mount from go2_mounts.yaml (x 0.282 m, upside down, dome pointing down),
+    with its scan pattern: a mirror sweeps half circles through the dome axis, one point
+    every 0.58 deg, each line 7.27 deg further round, ~14 lines = 4169 points per scan,
+    the sweep continuing from scan to scan
+  - noise: 0.37 deg direction error per axis, drifting along the scan (correlation 0.8
+    from point to point), and 2 mm range noise: the floor spreads 0.4-0.5 cm at 0.7 m
+    and 2-3 cm at 3 m, as in the bags
+  - floor 0.378 m below base_link, rising 1.7 deg ahead and 0.6 deg to the left, with
+    1 deg of attitude noise per scan (bags: -0.373..-0.381 m, 0.7-2.5 / 0.1-1.5 deg)
+  - Unitree's cloud_base filter, found in the bag: everything with x < 0.31 m and
+    |y| < 0.35 m dropped (floor under and behind the body), then each point closer than
+    1.65 cm to an already kept one: ~15 % of the points kept at 0.4 m from the lidar,
+    ~65 % at 1 m, all beyond 2 m; ~1400 of the 4169 points indoors
+  Measured vs model: 2dSim/tools/fit_lidar.py <bag> (header: how to run it in the image).
+  Parameters: go2_sim2d/fake_cloud.py, CloudParams (same names as ROS parameters), plus
+  world, rate, seed, noise_scale. About 40 ms per scan.
+  Not modelled: motion during the 68 ms scan, reflectivity (rays into the open return
+  nothing; every surface returns), the Go2 clock offset (the robot stamps 40-55 s behind
+  the PC). The floor at 0.8-1.5 m is kept a bit more often than on the robot.
+
+  fake_perception's obstacle_model camera publishes only what the camera part
+  (perception_node) does: the leader and the people the camera sees, no scan.
+
+  Everything together (sim2d, fake_cloud, camera-only fake_perception on
+  /perception/camera/*, lidar_graph_node, the viewer showing lidar_graph's leader,
+  /perception/obstacles_combined and /perception/scan):
+    ros2 launch go2_sim2d lidar_sim.launch.py world:=office
+    ros2 launch go2_sim2d lidar_sim.launch.py lidar_graph:=false   # cloud only
+    ros2 launch go2_sim2d lidar_sim.launch.py lidar_params:=/path/to/params.yaml
+  lidar_graph:=true needs follow_anywhere_ws (lidar_graph) sourced. Without ROS on the host:
+    ./search_dev.sh ros2 launch go2_sim2d lidar_sim.launch.py world:=office
+  (rebuild the image first: it now needs libeigen3-dev for lidar_graph). RViz: the cloud
+  on /utlidar/cloud_base and lidar_graph's /perception/lidar_markers, both base_link.
+
+  Scoring lidar_graph against the ground truth (with lidar_sim.launch.py running, same shell
+  environment):
+    ros2 run go2_sim2d lidar_eval --world office --duration 25 --out result.json
+  "position" is the accuracy to quote: published closest point to the object's true closest
+  point. "surface" is only the distance to the nearest outline, so it ignores errors along a
+  wall and comes out far below the 10 cm grid cell. Results:
+  results/fake_cloud_lidar_graph.
+
+
 GROUND TRUTH (sim only; robot code must not use it)
   /sim/odometry      nav_msgs/Odometry          50 Hz  true robot pose, odom
   /sim/leader/pose   geometry_msgs/PoseStamped  50 Hz  odom
@@ -239,7 +292,7 @@ SEARCH SCENARIOS (lost-leader search, follow_anywhere_ws/docs/leader_search_spec
 
 
 TESTS
-  Geometry, fake perception and the lidar_obstacles mimic (no ROS needed):
+  Geometry, fake perception, the lidar_obstacles mimic and the fake cloud (no ROS needed):
     cd 2dSim/src/go2_sim2d && python3 -m pytest test
   In the container: cd /ros2_ws/src/go2_sim2d && python3 -m pytest test
 

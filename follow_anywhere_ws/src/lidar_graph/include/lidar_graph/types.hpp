@@ -148,6 +148,10 @@ struct Cluster
   double radius = 0.0;   // largest distance of a point from the centroid
   bool isChunk = false;  // a piece of a cluster that was too large (a wall): static by assumption
   std::int64_t chunkKey = 0;   // isChunk: the odom cell of the piece, the same from cloud to cloud
+  // isChunk and straight: ends of the piece's line (direction of the fitted wall segment, every point of the piece
+  // on or behind it seen from the robot). NaN when the piece has no single line (a corner, a short wall).
+  Point2 wallStart = MakeNotANumberPoint();
+  Point2 wallEnd = MakeNotANumberPoint();
 
   // filled by ClusterTracker
   int trackId = -1;

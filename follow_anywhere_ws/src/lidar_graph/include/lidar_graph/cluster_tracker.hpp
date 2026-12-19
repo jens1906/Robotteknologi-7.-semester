@@ -257,6 +257,8 @@ private:
     int missStreak = 0;             // clouds in a row without a sighting
     double noiseScale = 1.0;        // adaptive measurement noise factor (1 .. maxNoiseScale)
     std::vector<Point2> points;     // odom, last cluster
+    Point2 wallStart = MakeNotANumberPoint();   // odom, line of the last wall piece (NaN = none)
+    Point2 wallEnd = MakeNotANumberPoint();
     Point2 positionAtSighting;      // odom, filter position right after the last update
     double sigmaAtSighting = 0.0;   // filter position sigma right after the last update
     Point2 motion;                  // odom, the published velocity (0 when standing)

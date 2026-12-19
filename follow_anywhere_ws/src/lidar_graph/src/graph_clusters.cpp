@@ -78,6 +78,10 @@ std::vector<Cluster> ConvertGraphToClusters(const ObjectGraph & graph, const Pos
       };
     const auto firstPiece = static_cast<std::int64_t>(std::floor(startAlong / chunkSize));
     const auto lastPiece = std::max(firstPiece, static_cast<std::int64_t>(std::floor((endAlong - 1e-9) / chunkSize)));
+    Point2 normal{-direction.y, direction.x};
+    if ((robot.x - segment.start.x) * normal.x + (robot.y - segment.start.y) * normal.y < 0.0) {
+      normal = {-normal.x, -normal.y};
+    }
     for (std::int64_t pieceIndex = firstPiece; pieceIndex <= lastPiece; ++pieceIndex) {
       const double from = std::max(startAlong, static_cast<double>(pieceIndex) * chunkSize);
       const double to = std::min(endAlong, static_cast<double>(pieceIndex + 1) * chunkSize);
@@ -85,15 +89,24 @@ std::vector<Cluster> ConvertGraphToClusters(const ObjectGraph & graph, const Pos
       piece.points.push_back(robot.ConvertToBase(PointAt(from)));
       piece.points.push_back(robot.ConvertToBase(PointAt(to)));
       piece.points.push_back(robot.ConvertToBase(PointAt(std::clamp(Along(robotPosition), from, to))));
+      double frontOffset = 0.0;
       for (std::size_t cell = segment.firstFrontCell; cell < segment.firstFrontCell + segment.frontCellCount; ++cell) {
         const double cellAlong = Along(frontCells[cell]);
         if (cellAlong >= from - 1e-9 && cellAlong <= to + 1e-9) {
           piece.points.push_back(robot.ConvertToBase(frontCells[cell]));
+          frontOffset = std::max(frontOffset, (frontCells[cell].x - segment.start.x) * normal.x +
+            (frontCells[cell].y - segment.start.y) * normal.y);
         }
       }
       piece.isChunk = true;
       piece.chunkKey = MakeChunkKey(PointAt(0.5 * (from + to)), chunkSize);
       FinalizeCluster(piece);
+      if (to - from > 1e-6) {
+        const Point2 fromPoint = PointAt(from);
+        const Point2 toPoint = PointAt(to);
+        piece.wallStart = robot.ConvertToBase({fromPoint.x + frontOffset * normal.x, fromPoint.y + frontOffset * normal.y});
+        piece.wallEnd = robot.ConvertToBase({toPoint.x + frontOffset * normal.x, toPoint.y + frontOffset * normal.y});
+      }
       clusters.push_back(std::move(piece));
     }
   }

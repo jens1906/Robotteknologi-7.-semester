@@ -7,6 +7,7 @@
 #
 #   ./search_dev.sh ros2 launch go2_sim2d search_eval.launch.py world:=search_offices viewer:=true
 #   ./search_dev.sh ros2 run go2_sim2d search_batch --hard --runs 10 --jobs 4
+#   ./search_dev.sh ros2 launch go2_sim2d lidar_sim.launch.py world:=office   # lidar_graph on the fake cloud
 #   ./search_dev.sh                       # shell, everything built and sourced
 #
 # Needs the image: (cd 2dSim && docker compose build). The viewer needs X11: xhost +local:docker
@@ -36,14 +37,14 @@ exec docker run --rm "${tty_flags[@]}" \
 set -e
 source /opt/ros/lyrical/setup.bash
 mkdir -p /ws/src
-for p in leader_search navigation_cpp follow_anywhere_interfaces unitree_go unitree_api go2_bringup; do
+for p in leader_search navigation_cpp lidar_graph follow_anywhere_interfaces unitree_go unitree_api; do
   ln -sfn /src/faw/$p /ws/src/$p
 done
 ln -sfn /src/go2_scenarios /ws/src/go2_scenarios
 ln -sfn /src/go2_sim2d /ws/src/go2_sim2d
 cd /ws
 echo "building (first time ~1 min) ..."
-colcon build --symlink-install --packages-up-to leader_search navigation_cpp go2_sim2d \
+colcon build --symlink-install --packages-up-to leader_search navigation_cpp lidar_graph go2_sim2d \
   --cmake-args -DCMAKE_BUILD_TYPE=Release > /ws/build.log 2>&1 || { tail -30 /ws/build.log; exit 1; }
 source install/setup.bash
 exec '"$cmd"'

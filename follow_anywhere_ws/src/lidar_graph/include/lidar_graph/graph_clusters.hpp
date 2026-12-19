@@ -5,7 +5,8 @@
 //   line-of-sight point per obstacle, so for the output each line is cut into chunkSize pieces along it, on a grid
 //   anchored in odom (piece borders do not move while the wall grows). A piece is the line itself plus the wall
 //   cells in front of it; the wall's leftover cells are cut on the chunkSize grid in odom. Every piece is a Cluster
-//   with isChunk set.
+//   with isChunk set. A line piece also gets its line (wallStart, wallEnd): the piece's two ends on the fitted line,
+//   moved towards the robot until every cell of the piece is on or behind it. Leftover pieces get no line.
 // Clusters come out in base_link of `robot`.
 #pragma once
 

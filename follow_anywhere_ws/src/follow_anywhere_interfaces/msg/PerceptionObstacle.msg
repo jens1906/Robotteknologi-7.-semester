@@ -6,3 +6,6 @@ geometry_msgs/Vector3 velocity             # 0 when standing still (constant vel
 float32 position_uncertainty               # m, 1 sigma
 float32 velocity_uncertainty               # m/s, 1 sigma; large = velocity unknown
 bool is_person                             # a person seen by the camera: may start moving at any time, also while standing
+bool is_wall                               # a straight piece of a wall: wall_start and wall_end are valid
+geometry_msgs/Point wall_start             # ends of this piece's line; the piece lies on or behind it, seen from the robot
+geometry_msgs/Point wall_end

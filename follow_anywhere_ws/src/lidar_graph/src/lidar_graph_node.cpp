@@ -455,6 +455,11 @@ private:
       obstacleMessage.position_uncertainty = static_cast<float>(fusedObstacle.data.positionSigma);
       obstacleMessage.velocity_uncertainty = static_cast<float>(fusedObstacle.data.velocitySigma);
       obstacleMessage.is_person = fusedObstacle.data.isPerson;
+      obstacleMessage.is_wall = IsFinite(fusedObstacle.data.wallStart) && IsFinite(fusedObstacle.data.wallEnd);
+      if (obstacleMessage.is_wall) {
+        obstacleMessage.wall_start = MakePointMessage(fusedObstacle.data.wallStart);
+        obstacleMessage.wall_end = MakePointMessage(fusedObstacle.data.wallEnd);
+      }
       obstaclesMessage.obstacles.push_back(obstacleMessage);
     }
     return obstaclesMessage;
