@@ -1,0 +1,1133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bag Review</title>
+<style>
+:root {
+  --bg: #111418; --panel: #1a1f26; --line: #2a313b; --text: #d8dee6;
+  --muted: #8592a3; --accent: #4fa3ff; --ok: #3fb950; --bad: #f85149; --warn: #e3a008;
+  font-family: system-ui, sans-serif; font-size: 13px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; display: flex; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); }
+button, input, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 4px; }
+button { padding: 3px 8px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.selected { background: var(--accent); border-color: var(--accent); color: #000; }
+input, textarea { padding: 3px 6px; }
+
+#sidebar { width: 280px; flex-shrink: 0; overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel);
+  padding: 8px 0; }
+#sidebar h1 { font-size: 15px; margin: 0 12px 6px; }
+#progress { margin: 0 12px 8px; color: var(--muted); font-size: 12px; }
+.bagGroup { margin: 10px 12px 2px; color: var(--muted); font-size: 11px; }
+.bagItem { display: flex; align-items: center; gap: 6px; padding: 3px 12px; cursor: pointer;
+  border-left: 3px solid transparent; }
+.bagItem:hover { background: #222934; }
+.bagItem.open { border-left-color: var(--accent); background: #222934; }
+.statusDot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: #555; }
+.statusDot.incomplete { background: var(--warn); }
+.statusDot.done { background: var(--ok); }
+
+#main { flex: 1; min-width: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+#bagTitle { font-size: 15px; font-weight: 600; }
+#bagSubtitle { color: var(--muted); font-size: 12px; }
+#viewRow { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+#cameraCanvas { background: #000; width: 640px; max-width: 100%; border: 1px solid var(--line); }
+#sideColumn { display: flex; flex-direction: column; gap: 8px; }
+#topDownCanvas { background: #0b0d10; border: 1px solid var(--line); }
+#cursorInfo { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre; color: var(--muted); }
+#controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+#timeText { font-family: ui-monospace, monospace; min-width: 210px; }
+#timelineCanvas { width: 100%; display: block; cursor: crosshair; background: var(--panel);
+  border: 1px solid var(--line); }
+#keysHelp { color: var(--muted); font-size: 11px; }
+
+#bottomRow { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+.panel h2 { font-size: 13px; margin: 0 0 6px; }
+#eventPanel { flex: 1; min-width: 420px; }
+#eventFilters { display: flex; gap: 12px; color: var(--muted); margin-bottom: 6px; }
+#eventList { max-height: 420px; overflow-y: auto; }
+.eventRow { display: grid; grid-template-columns: 62px 120px 1fr; gap: 6px; padding: 2px 4px; cursor: pointer;
+  border-left: 3px solid transparent; }
+.eventRow:hover { background: #222934; }
+.eventRow.current { border-left-color: var(--accent); background: #1f2a3a; }
+.eventRow.logLine { color: var(--muted); }
+.eventTime { font-family: ui-monospace, monospace; }
+.verdict { grid-column: 2 / 4; display: flex; gap: 4px; align-items: center; padding-bottom: 3px; }
+.verdict input { flex: 1; min-width: 80px; }
+.verdict button.real.selected { background: var(--bad); border-color: var(--bad); }
+.verdict button.false.selected { background: var(--ok); border-color: var(--ok); }
+.lockRow, .spanRow { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+.lockRow span, .spanRow span { min-width: 150px; font-family: ui-monospace, monospace; cursor: pointer; }
+.lockRow button.correct.selected { background: var(--ok); border-color: var(--ok); }
+.lockRow button.wrong.selected { background: var(--bad); border-color: var(--bad); }
+
+#reviewPanel { width: 480px; }
+.formRow { display: flex; gap: 6px; align-items: center; margin: 5px 0; flex-wrap: wrap; }
+.formRow label { width: 150px; color: var(--muted); }
+.formRow input[type=number] { width: 90px; }
+.formRow input[type=text] { flex: 1; min-width: 120px; }
+.hint { color: var(--muted); font-size: 11px; }
+textarea { width: 100%; min-height: 60px; }
+table { border-collapse: collapse; width: 100%; margin: 6px 0; }
+td, th { border-bottom: 1px solid var(--line); padding: 2px 6px; text-align: right; }
+td:first-child, th:first-child { text-align: left; }
+.different { color: var(--warn); }
+#saveStatus { margin-top: 6px; }
+#saveStatus.bad { color: var(--bad); }
+#saveStatus.ok { color: var(--ok); }
+#reportOutput { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 11px; max-height: 300px;
+  overflow-y: auto; color: var(--muted); }
+#emptyMessage { color: var(--muted); margin: auto; }
+</style>
+</head>
+<body>
+<nav id="sidebar">
+  <h1>Bag review</h1>
+  <div id="progress"></div>
+  <div id="bagList"></div>
+</nav>
+<main id="main">
+  <div id="emptyMessage">Choose a bag on the left.</div>
+  <div id="bagView" hidden>
+    <div id="bagTitle"></div>
+    <div id="bagSubtitle"></div>
+    <div id="viewRow">
+      <canvas id="cameraCanvas" width="640" height="480"></canvas>
+      <div id="sideColumn">
+        <canvas id="topDownCanvas" width="300" height="300"></canvas>
+        <div id="cursorInfo"></div>
+      </div>
+    </div>
+    <div id="controls">
+      <button id="playButton">Play</button>
+      <button data-speed="0.25">0.25x</button>
+      <button data-speed="0.5">0.5x</button>
+      <button data-speed="1" class="selected">1x</button>
+      <button id="windowStartButton">Go to window start</button>
+      <button id="windowEndButton">Go to window end</button>
+      <span id="timeText"></span>
+    </div>
+    <canvas id="timelineCanvas" height="300"></canvas>
+    <div id="keysHelp">Space play/pause, ←/→ one frame, Shift+←/→ one second, [ / ] previous/next eval event. Click
+      or drag on the timeline to seek. Click an event row to jump 2 s before it.</div>
+    <div id="bottomRow">
+      <div id="eventPanel" class="panel">
+        <h2>Events</h2>
+        <div id="eventFilters">
+          <label><input type="checkbox" id="showRosout" checked> /rosout lines</label>
+          <label><input type="checkbox" id="showDebugLines" checked> debug topics</label>
+          <label><input type="checkbox" id="showRecorderLines"> rosbag2_recorder</label>
+        </div>
+        <div id="eventList"></div>
+      </div>
+      <div id="reviewPanel" class="panel">
+        <h2>Review</h2>
+        <div class="formRow"><label>Window start (s)</label><input type="number" id="windowStartInput" step="0.01">
+          <button id="setWindowStartButton">Set to cursor</button></div>
+        <div class="formRow"><label>Window end (s)</label><input type="number" id="windowEndInput" step="0.01">
+          <button id="setWindowEndButton">Set to cursor</button><button id="resetWindowButton">Default</button></div>
+        <div class="hint" id="defaultWindowHint"></div>
+        <div class="formRow"><label>Start at right time?</label><span class="answer" data-field="windowStartOk"></span></div>
+        <div class="formRow"><label>End at right time?</label><span class="answer" data-field="windowEndOk"></span></div>
+        <div class="perceptionOnly">
+          <div class="formRow"><label>Leader in frame</label><button id="inFrameStartButton">Enters frame here</button>
+            <button id="inFrameEndButton">Leaves frame here</button></div>
+          <div id="inFrameSpanList"></div>
+          <div class="formRow"><label>Leader locks</label><span class="hint">who perception chose, correct or wrong</span></div>
+          <div id="lockList"></div>
+        </div>
+        <div class="formRow followOnly"><label>Collision?</label><span class="answer" data-field="collision"></span>
+          <input type="number" id="collisionTimeInput" step="0.01" placeholder="time s">
+          <button id="setCollisionTimeButton">Set to cursor</button></div>
+        <div class="formRow followOnly"><label>Collision note</label><input type="text" data-text-field="collisionNote"></div>
+        <div class="formRow followOnly"><label>Wrong leader?</label><span class="answer" data-field="wrongLeader"></span></div>
+        <div class="formRow followOnly"><label>Wrong leader note</label><input type="text" data-text-field="wrongLeaderNote"></div>
+        <div class="formRow followOnly"><label>Leader in sight at end?</label><span class="answer" data-field="leaderInSightAtEnd"></span>
+          <span class="hint" id="leaderInSightHint"></span></div>
+        <div class="formRow"><label>Notes</label></div>
+        <textarea data-text-field="notes"></textarea>
+        <table id="summaryTable"></table>
+        <button id="saveButton">Save review</button>
+        <div id="saveStatus"></div>
+        <div id="reportOutput"></div>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+const LEADER_STATE_NAMES = ['IDLE', 'ENROLLING', 'FOLLOWING', 'SEARCHING', 'LOST'];
+const LEADER_STATE_COLORS = ['#555c66', '#4a7bd0', '#3fb950', '#e3a008', '#f85149'];
+const EVENT_COLORS = {
+  loss: '#f85149', recovery: '#3fb950', suspected_switch: '#c678dd', near_collision: '#ff8c1a',
+  collision: '#ffffff', wrong_leader: '#4fa3ff',
+};
+const JUDGED_EVENT_TYPES = ['loss', 'near_collision', 'suspected_switch'];
+const FOLLOW_ONLY_FIELDS = ['collision', 'wrongLeader', 'leaderInSightAtEnd'];
+const LOCK_COLORS = { correct: '#3fb950', wrong: '#f85149' };
+const IN_FRAME_COLOR = '#4fa3ff';
+const ANSWER_FIELDS = {
+  windowStartOk: 'window start', windowEndOk: 'window end', collision: 'collision', wrongLeader: 'wrong leader',
+  leaderInSightAtEnd: 'leader in sight at end',
+};
+
+const BODY_BOX_MIN = { x: -0.45, y: -0.2 };
+const BODY_BOX_MAX = { x: 0.45, y: 0.2 };
+const TOP_DOWN_RANGE = 3.0;
+const OBSTACLE_MAX_AGE = 0.5;
+const VALUE_MAX_AGE = 0.3;
+const SERIES_GAP = 0.5;
+
+const LABEL_WIDTH = 120;
+const RIGHT_MARGIN = 8;
+const WINDOW_ROW_HEIGHT = 11;
+const DISTANCE_MAX = 6.0;
+const CLEARANCE_MAX = 2.0;
+const SPEED_MAX = 1.5;
+const JUMP_BEFORE_EVENT = 2.0;
+const SECOND_STEP = 1.0;
+
+const cameraCanvas = document.getElementById('cameraCanvas');
+const topDownCanvas = document.getElementById('topDownCanvas');
+const timelineCanvas = document.getElementById('timelineCanvas');
+const eventList = document.getElementById('eventList');
+const frameImage = new Image();
+
+const viewer = {
+  bagNames: [],
+  bagName: null,
+  bag: null,
+  time: 0,
+  isPlaying: false,
+  playbackSpeed: 1,
+  lastAnimationMs: 0,
+  windowSummary: null,
+  review: {},
+  hasUnsavedChanges: false,
+  shownFrameIndex: -1,
+  loadingFrameIndex: -1,
+  eventRows: [],
+  currentRowIndex: -1,
+  timelineBackground: null,
+  timelineLayout: null,
+  isDraggingTimeline: false,
+};
+
+async function LoadBagList() {
+  const response = await fetch('/api/bags');
+  const bags = await response.json();
+  const bagList = document.getElementById('bagList');
+  bagList.replaceChildren();
+  let previousGroup = null;
+  for (const bag of bags) {
+    const nameParts = bag.name.split('/');
+    const groupName = nameParts.slice(0, -1).join('/');
+    if (groupName !== previousGroup) {
+      const groupElement = document.createElement('div');
+      groupElement.className = 'bagGroup';
+      groupElement.textContent = groupName;
+      bagList.append(groupElement);
+      previousGroup = groupName;
+    }
+    const bagItem = document.createElement('div');
+    bagItem.className = 'bagItem' + (bag.name === viewer.bagName ? ' open' : '');
+    bagItem.innerHTML = `<span class="statusDot ${bag.status}"></span>`;
+    bagItem.append(nameParts[nameParts.length - 1]);
+    bagItem.title = bag.status;
+    bagItem.addEventListener('click', () => SelectBag(bag.name));
+    bagList.append(bagItem);
+  }
+  viewer.bagNames = bags.map((bag) => bag.name);
+  const doneCount = bags.filter((bag) => bag.status === 'done').length;
+  const incompleteCount = bags.filter((bag) => bag.status === 'incomplete').length;
+  document.getElementById('progress').textContent =
+    `${doneCount} done, ${incompleteCount} incomplete, ${bags.length - doneCount - incompleteCount} to do`;
+}
+
+async function SelectBag(bagName) {
+  if (viewer.hasUnsavedChanges && !confirm('The review of this bag is not saved. Leave it anyway?')) {
+    return;
+  }
+  SetPlaying(false);
+  document.getElementById('emptyMessage').hidden = true;
+  document.getElementById('bagView').hidden = false;
+  document.getElementById('bagTitle').textContent = `Loading ${bagName} ...`;
+  const response = await fetch(`/api/bag?name=${encodeURIComponent(bagName)}`);
+  viewer.bag = await response.json();
+  viewer.bagName = bagName;
+  viewer.review = viewer.bag.review || {};
+  viewer.hasUnsavedChanges = false;
+  viewer.shownFrameIndex = -1;
+  viewer.loadingFrameIndex = -1;
+  const defaultWindow = viewer.bag.windows.default;
+  if (typeof viewer.review.windowStart !== 'number') {
+    viewer.review.windowStart = defaultWindow[0];
+    viewer.review.windowEnd = defaultWindow[1];
+  }
+  viewer.review.eventVerdicts = viewer.review.eventVerdicts || {};
+  viewer.review.leaderInFrameSpans = viewer.review.leaderInFrameSpans || [];
+  viewer.review.lockVerdicts = viewer.review.lockVerdicts || {};
+  for (const element of document.querySelectorAll('.followOnly')) {
+    element.hidden = viewer.bag.isPerceptionTest;
+  }
+  for (const element of document.querySelectorAll('.perceptionOnly')) {
+    element.hidden = !viewer.bag.isPerceptionTest;
+  }
+  viewer.time = viewer.review.windowStart;
+  document.getElementById('bagTitle').textContent = bagName;
+  document.getElementById('bagSubtitle').textContent =
+    `${viewer.bag.duration.toFixed(2)} s, ${viewer.bag.frameTimes.length} camera frames, default window: ` +
+    viewer.bag.windows.defaultSource;
+  document.getElementById('defaultWindowHint').textContent =
+    `Default ${FormatSeconds(defaultWindow[0])} to ${FormatSeconds(defaultWindow[1])} s (${viewer.bag.windows.defaultSource})`;
+  document.getElementById('saveStatus').textContent = '';
+  document.getElementById('reportOutput').textContent = '';
+  FillReviewForm();
+  LoadBagList();
+  await RefreshWindow();
+}
+
+async function RefreshWindow() {
+  const query = `name=${encodeURIComponent(viewer.bagName)}&start=${viewer.review.windowStart}` +
+    `&end=${viewer.review.windowEnd}`;
+  const response = await fetch(`/api/window?${query}`);
+  viewer.windowSummary = await response.json();
+  document.getElementById('leaderInSightHint').textContent =
+    `perception says ${viewer.windowSummary.leaderInSightAtEnd ? 'yes' : 'no'} (FOLLOWING at window end)`;
+  BuildEventRows();
+  RenderSummaryTable();
+  DrawTimelineBackground();
+  Render();
+}
+
+function SetReviewWindow(windowStart, windowEnd) {
+  if (!(windowStart < windowEnd)) {
+    ShowSaveStatus('Window start must be before window end.', 'bad');
+    FillReviewForm();
+    return;
+  }
+  viewer.review.windowStart = Math.max(0, windowStart);
+  viewer.review.windowEnd = Math.min(viewer.bag.duration, windowEnd);
+  MarkChanged();
+  FillReviewForm();
+  RefreshWindow();
+}
+
+function Render() {
+  if (!viewer.bag) {
+    return;
+  }
+  UpdateFrame();
+  DrawTopDown();
+  DrawTimeline();
+  UpdateCursorInfo();
+  HighlightCurrentEventRow();
+}
+
+function Seek(time) {
+  viewer.time = Math.min(Math.max(time, 0), viewer.bag.duration);
+  Render();
+}
+
+function SetPlaying(isPlaying) {
+  viewer.isPlaying = isPlaying && viewer.bag !== null;
+  document.getElementById('playButton').textContent = viewer.isPlaying ? 'Pause' : 'Play';
+}
+
+function Animate(nowMs) {
+  if (viewer.isPlaying) {
+    const elapsedSeconds = Math.min((nowMs - viewer.lastAnimationMs) / 1000, 0.1);
+    viewer.time = Math.min(viewer.time + elapsedSeconds * viewer.playbackSpeed, viewer.bag.duration);
+    if (viewer.time >= viewer.bag.duration) {
+      SetPlaying(false);
+    }
+    Render();
+  }
+  viewer.lastAnimationMs = nowMs;
+  requestAnimationFrame(Animate);
+}
+
+function UpdateFrame() {
+  const frameIndex = FindLastIndex(viewer.bag.frameTimes, viewer.time, (frameTime) => frameTime);
+  if (frameIndex < 0 || frameIndex === viewer.shownFrameIndex || viewer.loadingFrameIndex >= 0) {
+    return;
+  }
+  viewer.loadingFrameIndex = frameIndex;
+  frameImage.src = `/api/frame?name=${encodeURIComponent(viewer.bagName)}&index=${frameIndex}`;
+}
+
+function HandleFrameLoaded() {
+  viewer.shownFrameIndex = viewer.loadingFrameIndex;
+  viewer.loadingFrameIndex = -1;
+  DrawCamera();
+  UpdateFrame();
+}
+
+function DrawCamera() {
+  const context = cameraCanvas.getContext('2d');
+  if (cameraCanvas.width !== frameImage.naturalWidth || cameraCanvas.height !== frameImage.naturalHeight) {
+    cameraCanvas.width = frameImage.naturalWidth;
+    cameraCanvas.height = frameImage.naturalHeight;
+  }
+  context.drawImage(frameImage, 0, 0);
+  const overlay = viewer.bag.frameOverlays[viewer.shownFrameIndex];
+  context.font = '13px system-ui';
+  if (!overlay) {
+    DrawBanner(context, 'no debug_frame for this image', LEADER_STATE_COLORS[0]);
+    return;
+  }
+  for (const [xMin, yMin, xMax, yMax, trackId, isLeader, reidDistance] of overlay.people) {
+    const boxColor = isLeader ? LEADER_STATE_COLORS[2] : '#c8ced6';
+    context.strokeStyle = boxColor;
+    context.lineWidth = isLeader ? 3 : 1.5;
+    context.strokeRect(xMin, yMin, xMax - xMin, yMax - yMin);
+    let labelText = isLeader ? `LEADER #${trackId}` : `#${trackId}`;
+    if (reidDistance !== null) {
+      labelText += `  reid ${reidDistance.toFixed(2)}`;
+    }
+    DrawLabel(context, labelText, xMin, yMin, boxColor);
+  }
+  let bannerText = `${LEADER_STATE_NAMES[overlay.state] ?? overlay.state}   leader track ${overlay.trackId}`;
+  if (overlay.distance !== null) {
+    bannerText += `   ${overlay.distance.toFixed(2)} m`;
+  }
+  if (overlay.secondsSinceSeen) {
+    bannerText += `   unseen ${overlay.secondsSinceSeen.toFixed(1)} s`;
+  }
+  DrawBanner(context, bannerText, LEADER_STATE_COLORS[overlay.state] ?? LEADER_STATE_COLORS[0]);
+}
+
+function DrawLabel(context, text, left, bottom, backgroundColor) {
+  const textWidth = context.measureText(text).width;
+  const top = Math.max(bottom - 18, 0);
+  context.fillStyle = backgroundColor;
+  context.fillRect(left, top, textWidth + 8, 18);
+  context.fillStyle = '#000';
+  context.fillText(text, left + 4, top + 13);
+}
+
+function DrawBanner(context, text, backgroundColor) {
+  context.fillStyle = backgroundColor;
+  context.fillRect(0, 0, context.canvas.width, 24);
+  context.fillStyle = '#000';
+  context.font = 'bold 14px system-ui';
+  context.fillText(text, 8, 17);
+}
+
+function DrawTopDown() {
+  const context = topDownCanvas.getContext('2d');
+  const canvasSize = topDownCanvas.width;
+  const center = canvasSize / 2;
+  const pixelsPerMeter = center / TOP_DOWN_RANGE;
+  const ToPixels = (x, y) => [center - y * pixelsPerMeter, center - x * pixelsPerMeter];
+  const parameters = (viewer.bag.liveReport && viewer.bag.liveReport.parameters) || {};
+  const nearCollisionDistance = parameters.nearCollisionDistance ?? 0.3;
+  const desiredDistance = parameters.desiredDistance ?? 1.5;
+  context.clearRect(0, 0, canvasSize, canvasSize);
+  context.lineWidth = 1;
+  for (let ringMeters = 1; ringMeters <= TOP_DOWN_RANGE; ringMeters++) {
+    DrawRing(context, center, ringMeters * pixelsPerMeter, '#2a313b', []);
+  }
+  DrawRing(context, center, desiredDistance * pixelsPerMeter, '#3fb95088', [4, 4]);
+  DrawRing(context, center, nearCollisionDistance * pixelsPerMeter, '#f85149', [3, 3]);
+  const [bodyLeft, bodyTop] = ToPixels(BODY_BOX_MAX.x, BODY_BOX_MAX.y);
+  context.strokeStyle = '#8592a3';
+  context.strokeRect(bodyLeft, bodyTop, (BODY_BOX_MAX.y - BODY_BOX_MIN.y) * pixelsPerMeter,
+    (BODY_BOX_MAX.x - BODY_BOX_MIN.x) * pixelsPerMeter);
+  context.beginPath();
+  context.moveTo(center, center);
+  context.lineTo(center, bodyTop - 8);
+  context.stroke();
+  const obstacleEntry = FindRecentEntry(viewer.bag.obstacles, OBSTACLE_MAX_AGE);
+  for (const [obstacleX, obstacleY, isPerson] of (obstacleEntry ? obstacleEntry[1] : [])) {
+    if (obstacleX === null || obstacleY === null) {
+      continue;
+    }
+    const isNear = Math.hypot(obstacleX, obstacleY) < nearCollisionDistance;
+    const [pixelX, pixelY] = ToPixels(obstacleX, obstacleY);
+    context.fillStyle = isNear ? '#f85149' : (isPerson ? '#ff8c1a' : '#c8ced6');
+    context.beginPath();
+    context.arc(pixelX, pixelY, isNear ? 5 : 3.5, 0, 2 * Math.PI);
+    context.fill();
+  }
+  const leaderEntry = FindRecentEntry(viewer.bag.leaderPoints, OBSTACLE_MAX_AGE);
+  if (leaderEntry && leaderEntry[1] !== null && leaderEntry[2] !== null) {
+    const [pixelX, pixelY] = ToPixels(leaderEntry[1], leaderEntry[2]);
+    context.strokeStyle = LEADER_STATE_COLORS[2];
+    context.fillStyle = LEADER_STATE_COLORS[2];
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(pixelX, pixelY, 6, 0, 2 * Math.PI);
+    if (leaderEntry[3]) {
+      context.fill();
+    } else {
+      context.stroke();
+    }
+  }
+  context.fillStyle = '#8592a3';
+  context.font = '11px system-ui';
+  context.fillText('top view, forward = up, rings 1 m', 6, 14);
+  context.fillText('leader green (hollow = last known), person orange,', 6, canvasSize - 22);
+  context.fillText(`lidar grey, red < ${nearCollisionDistance} m`, 6, canvasSize - 10);
+}
+
+function DrawRing(context, center, radius, color, dashPattern) {
+  context.strokeStyle = color;
+  context.setLineDash(dashPattern);
+  context.beginPath();
+  context.arc(center, center, radius, 0, 2 * Math.PI);
+  context.stroke();
+  context.setLineDash([]);
+}
+
+function UpdateCursorInfo() {
+  const stateEntry = FindLastEntry(viewer.bag.leaderStates);
+  const distanceEntry = FindRecentEntry(viewer.bag.leaderDistance, VALUE_MAX_AGE);
+  const clearanceEntry = FindRecentEntry(viewer.bag.clearance, VALUE_MAX_AGE);
+  const speedEntry = FindRecentEntry(viewer.bag.speed, VALUE_MAX_AGE);
+  const isInWindow = viewer.time >= viewer.review.windowStart && viewer.time <= viewer.review.windowEnd;
+  document.getElementById('cursorInfo').textContent = [
+    `time            ${FormatSeconds(viewer.time)} s`,
+    `in window       ${isInWindow ? 'yes' : 'no'}`,
+    `frame           ${viewer.shownFrameIndex + 1} / ${viewer.bag.frameTimes.length}`,
+    `leader state    ${stateEntry ? LEADER_STATE_NAMES[stateEntry[1]] : '-'}`,
+    `leader distance ${distanceEntry ? distanceEntry[1].toFixed(2) + ' m' : '-'}`,
+    `clearance       ${clearanceEntry ? clearanceEntry[1].toFixed(2) + ' m' : '-'}`,
+    `robot speed     ${speedEntry ? speedEntry[1].toFixed(2) + ' m/s' : '-'}`,
+  ].join('\n');
+  document.getElementById('timeText').textContent =
+    `${FormatSeconds(viewer.time)} / ${FormatSeconds(viewer.bag.duration)} s  (${viewer.playbackSpeed}x)`;
+}
+
+function BuildTimelineLayout(canvasWidth) {
+  const trackHeights = [
+    ['windows', 4 * WINDOW_ROW_HEIGHT + 4], ['leader state', 16], ['leader distance', 56], ['clearance', 56],
+    ['speed, nav cmds', 44], ['eval events', 22], ['log lines', 14],
+  ];
+  if (viewer.bag.isPerceptionTest) {
+    trackHeights.splice(2, 0, ['in frame / locks', 22]);
+  }
+  const tracks = {};
+  let trackTop = 4;
+  for (const [trackName, trackHeight] of trackHeights) {
+    tracks[trackName] = { top: trackTop, height: trackHeight };
+    trackTop += trackHeight + 6;
+  }
+  return {
+    tracks,
+    height: trackTop,
+    plotWidth: canvasWidth - LABEL_WIDTH - RIGHT_MARGIN,
+    ConvertTimeToX(time) {
+      return LABEL_WIDTH + (time / viewer.bag.duration) * this.plotWidth;
+    },
+  };
+}
+
+function DrawTimelineBackground() {
+  const canvasWidth = timelineCanvas.clientWidth;
+  const layout = BuildTimelineLayout(canvasWidth);
+  timelineCanvas.width = canvasWidth;
+  timelineCanvas.height = layout.height;
+  const background = document.createElement('canvas');
+  background.width = canvasWidth;
+  background.height = layout.height;
+  const context = background.getContext('2d');
+  const tracks = layout.tracks;
+  const ToX = (time) => layout.ConvertTimeToX(time);
+  context.font = '11px system-ui';
+  for (const [trackName, track] of Object.entries(tracks)) {
+    context.fillStyle = '#8592a3';
+    context.fillText(trackName, 6, track.top + Math.min(track.height, 24) / 2 + 4);
+    context.fillStyle = '#111418';
+    context.fillRect(LABEL_WIDTH, track.top, layout.plotWidth, track.height);
+  }
+  const windows = viewer.bag.windows;
+  const windowRows = [['recording', windows.recording, '#555c66'], ['live eval', windows.liveRun, '#4a7bd0'],
+    ['navigation', windows.navigation, '#c678dd'],
+    ['review', [viewer.review.windowStart, viewer.review.windowEnd], '#e3a008']];
+  windowRows.forEach(([rowName, rowWindow, rowColor], rowIndex) => {
+    const rowTop = tracks.windows.top + 2 + rowIndex * WINDOW_ROW_HEIGHT;
+    context.fillStyle = '#8592a3';
+    context.font = '9px system-ui';
+    context.fillText(rowName, LABEL_WIDTH - 52, rowTop + 8);
+    if (rowWindow) {
+      context.fillStyle = rowColor;
+      context.fillRect(ToX(rowWindow[0]), rowTop + 1, ToX(rowWindow[1]) - ToX(rowWindow[0]), WINDOW_ROW_HEIGHT - 3);
+    }
+  });
+  context.font = '11px system-ui';
+  context.fillStyle = 'rgba(227, 160, 8, 0.07)';
+  context.fillRect(ToX(viewer.review.windowStart), 0, ToX(viewer.review.windowEnd) - ToX(viewer.review.windowStart),
+    layout.height);
+  const leaderStates = viewer.bag.leaderStates;
+  leaderStates.forEach(([stateTime, leaderState], stateIndex) => {
+    const stateEnd = stateIndex + 1 < leaderStates.length ? leaderStates[stateIndex + 1][0] : viewer.bag.duration;
+    context.fillStyle = LEADER_STATE_COLORS[leaderState] ?? '#555c66';
+    context.fillRect(ToX(stateTime), tracks['leader state'].top, ToX(stateEnd) - ToX(stateTime),
+      tracks['leader state'].height);
+  });
+  if (viewer.bag.isPerceptionTest) {
+    const lockTrack = tracks['in frame / locks'];
+    context.fillStyle = IN_FRAME_COLOR;
+    for (const [spanStart, spanEnd] of viewer.review.leaderInFrameSpans) {
+      context.fillRect(ToX(spanStart), lockTrack.top, ToX(spanEnd ?? viewer.time) - ToX(spanStart), 9);
+    }
+    for (const [lockStart, lockEnd] of viewer.bag.leaderLocks) {
+      context.fillStyle = LOCK_COLORS[viewer.review.lockVerdicts[FormatEventKey('lock', lockStart)]] ?? '#8592a3';
+      context.fillRect(ToX(lockStart), lockTrack.top + 12, Math.max(ToX(lockEnd) - ToX(lockStart), 1), 9);
+    }
+  }
+  const parameters = (viewer.bag.liveReport && viewer.bag.liveReport.parameters) || {};
+  DrawSeries(context, layout, viewer.bag.leaderDistance, tracks['leader distance'], DISTANCE_MAX, '#3fb950',
+    parameters.desiredDistance ?? 1.5, null);
+  DrawSeries(context, layout, viewer.bag.clearance, tracks.clearance, CLEARANCE_MAX, '#c8ced6',
+    parameters.nearCollisionDistance ?? 0.3, parameters.nearCollisionDistance ?? 0.3);
+  DrawSeries(context, layout, viewer.bag.speed, tracks['speed, nav cmds'], SPEED_MAX, '#4fa3ff', null, null);
+  const speedTrack = tracks['speed, nav cmds'];
+  context.fillStyle = 'rgba(198, 120, 221, 0.6)';
+  for (const commandTime of viewer.bag.navigationCommands) {
+    context.fillRect(ToX(commandTime), speedTrack.top + speedTrack.height - 4, 1, 4);
+  }
+  const eventTrack = tracks['eval events'];
+  for (const [eventTime, eventType] of viewer.windowSummary.events) {
+    const eventX = ToX(eventTime);
+    const eventColor = EVENT_COLORS[eventType] ?? '#ffffff';
+    context.fillStyle = eventColor + '40';
+    context.fillRect(eventX, tracks['leader state'].top, 1, eventTrack.top - tracks['leader state'].top);
+    context.fillStyle = eventColor;
+    context.beginPath();
+    context.moveTo(eventX, eventTrack.top + 3);
+    context.lineTo(eventX - 5, eventTrack.top + eventTrack.height - 3);
+    context.lineTo(eventX + 5, eventTrack.top + eventTrack.height - 3);
+    context.fill();
+  }
+  const logTrack = tracks['log lines'];
+  for (const [lineTime, lineSource, lineText] of viewer.bag.textLines) {
+    const isWindowLine = lineSource === 'rosout web_viewer' || lineSource === 'rosout evaluation_node';
+    context.fillStyle = isWindowLine ? '#c678dd' : '#8592a3';
+    context.fillRect(ToX(lineTime), logTrack.top + (isWindowLine ? 0 : 4), isWindowLine ? 2 : 1,
+      logTrack.height - (isWindowLine ? 0 : 4));
+  }
+  context.fillStyle = '#8592a3';
+  for (let tickSeconds = 0; tickSeconds <= viewer.bag.duration; tickSeconds += 5) {
+    context.fillRect(ToX(tickSeconds), layout.height - 4, 1, 4);
+  }
+  viewer.timelineBackground = background;
+  viewer.timelineLayout = layout;
+}
+
+function DrawSeries(context, layout, series, track, maxValue, lineColor, referenceValue, alarmValue) {
+  const ToY = (value) => track.top + track.height - Math.min(value, maxValue) / maxValue * track.height;
+  if (referenceValue !== null) {
+    context.strokeStyle = '#e3a00888';
+    context.setLineDash([4, 3]);
+    context.beginPath();
+    context.moveTo(LABEL_WIDTH, ToY(referenceValue));
+    context.lineTo(LABEL_WIDTH + layout.plotWidth, ToY(referenceValue));
+    context.stroke();
+    context.setLineDash([]);
+    context.fillStyle = '#e3a008';
+    context.font = '9px system-ui';
+    context.fillText(`${referenceValue} m`, LABEL_WIDTH - 28, ToY(referenceValue) + 3);
+  }
+  context.fillStyle = '#8592a3';
+  context.font = '9px system-ui';
+  context.fillText(`${maxValue}`, LABEL_WIDTH - 16, track.top + 8);
+  context.strokeStyle = lineColor;
+  context.lineWidth = 1;
+  context.beginPath();
+  let previousTime = -Infinity;
+  for (const [sampleTime, sampleValue] of series) {
+    const sampleX = layout.ConvertTimeToX(sampleTime);
+    if (sampleTime - previousTime > SERIES_GAP) {
+      context.moveTo(sampleX, ToY(sampleValue));
+    } else {
+      context.lineTo(sampleX, ToY(sampleValue));
+    }
+    previousTime = sampleTime;
+  }
+  context.stroke();
+  if (alarmValue === null) {
+    return;
+  }
+  context.fillStyle = '#f85149';
+  for (const [sampleTime, sampleValue] of series) {
+    if (sampleValue < alarmValue) {
+      context.fillRect(layout.ConvertTimeToX(sampleTime) - 1, ToY(sampleValue) - 1, 3, 3);
+    }
+  }
+}
+
+function DrawTimeline() {
+  if (!viewer.timelineBackground) {
+    return;
+  }
+  const context = timelineCanvas.getContext('2d');
+  context.clearRect(0, 0, timelineCanvas.width, timelineCanvas.height);
+  context.drawImage(viewer.timelineBackground, 0, 0);
+  const cursorX = viewer.timelineLayout.ConvertTimeToX(viewer.time);
+  context.fillStyle = '#ffffff';
+  context.fillRect(cursorX - 0.5, 0, 2, timelineCanvas.height);
+  context.font = '11px system-ui';
+  const cursorText = `${FormatSeconds(viewer.time)} s`;
+  const textX = Math.min(cursorX + 4, timelineCanvas.width - context.measureText(cursorText).width - 4);
+  context.fillText(cursorText, textX, 12);
+}
+
+function SeekFromTimeline(mouseEvent) {
+  const canvasBounds = timelineCanvas.getBoundingClientRect();
+  const layout = viewer.timelineLayout;
+  const fraction = (mouseEvent.clientX - canvasBounds.left - LABEL_WIDTH) / layout.plotWidth;
+  Seek(fraction * viewer.bag.duration);
+}
+
+function BuildEventRows() {
+  const showRosout = document.getElementById('showRosout').checked;
+  const showDebugLines = document.getElementById('showDebugLines').checked;
+  const showRecorderLines = document.getElementById('showRecorderLines').checked;
+  const rows = viewer.windowSummary.events.map(([eventTime, eventType, description]) =>
+    ({ time: eventTime, source: eventType, text: description, isEvent: true }));
+  for (const [lineTime, lineSource, lineText] of viewer.bag.textLines) {
+    const isRosout = lineSource.startsWith('rosout');
+    const isRecorder = lineSource === 'rosout rosbag2_recorder';
+    if ((isRecorder && !showRecorderLines) || (isRosout && !isRecorder && !showRosout) || (!isRosout && !showDebugLines)) {
+      continue;
+    }
+    rows.push({ time: lineTime, source: lineSource.replace('rosout ', ''), text: lineText, isEvent: false });
+  }
+  rows.sort((first, second) => first.time - second.time);
+  viewer.eventRows = rows;
+  viewer.currentRowIndex = -1;
+  eventList.replaceChildren(...rows.map(CreateEventRowElement));
+  HighlightCurrentEventRow();
+}
+
+function CreateEventRowElement(row) {
+  const rowElement = document.createElement('div');
+  rowElement.className = 'eventRow' + (row.isEvent ? '' : ' logLine');
+  const timeElement = document.createElement('span');
+  timeElement.className = 'eventTime';
+  timeElement.textContent = FormatSeconds(row.time);
+  const sourceElement = document.createElement('span');
+  sourceElement.textContent = row.source;
+  if (row.isEvent) {
+    sourceElement.style.color = EVENT_COLORS[row.source] ?? '';
+  }
+  const textElement = document.createElement('span');
+  textElement.textContent = row.text;
+  rowElement.append(timeElement, sourceElement, textElement);
+  rowElement.addEventListener('click', (clickEvent) => {
+    if (!clickEvent.target.closest('.verdict')) {
+      Seek(row.time - JUMP_BEFORE_EVENT);
+    }
+  });
+  if (row.isEvent && JUDGED_EVENT_TYPES.includes(row.source)) {
+    rowElement.append(CreateVerdictElement(FormatEventKey(row.source, row.time)));
+  }
+  return rowElement;
+}
+
+function CreateVerdictElement(eventKey) {
+  const verdictElement = document.createElement('div');
+  verdictElement.className = 'verdict';
+  const verdict = viewer.review.eventVerdicts[eventKey] || {};
+  const realButton = document.createElement('button');
+  realButton.className = 'real' + (verdict.real === true ? ' selected' : '');
+  realButton.textContent = 'real';
+  const falseButton = document.createElement('button');
+  falseButton.className = 'false' + (verdict.real === false ? ' selected' : '');
+  falseButton.textContent = 'false';
+  const noteInput = document.createElement('input');
+  noteInput.type = 'text';
+  noteInput.placeholder = 'note';
+  noteInput.value = verdict.note || '';
+  const SetVerdict = (isReal) => {
+    const storedVerdict = viewer.review.eventVerdicts[eventKey] || {};
+    storedVerdict.real = storedVerdict.real === isReal ? null : isReal;
+    viewer.review.eventVerdicts[eventKey] = storedVerdict;
+    realButton.classList.toggle('selected', storedVerdict.real === true);
+    falseButton.classList.toggle('selected', storedVerdict.real === false);
+    MarkChanged();
+  };
+  realButton.addEventListener('click', () => SetVerdict(true));
+  falseButton.addEventListener('click', () => SetVerdict(false));
+  noteInput.addEventListener('input', () => {
+    viewer.review.eventVerdicts[eventKey] = { ...(viewer.review.eventVerdicts[eventKey] || {}), note: noteInput.value };
+    MarkChanged();
+  });
+  verdictElement.append(realButton, falseButton, noteInput);
+  return verdictElement;
+}
+
+function HighlightCurrentEventRow() {
+  const rowIndex = FindLastIndex(viewer.eventRows, viewer.time, (row) => row.time);
+  if (rowIndex === viewer.currentRowIndex) {
+    return;
+  }
+  const rowElements = eventList.children;
+  if (viewer.currentRowIndex >= 0 && rowElements[viewer.currentRowIndex]) {
+    rowElements[viewer.currentRowIndex].classList.remove('current');
+  }
+  viewer.currentRowIndex = rowIndex;
+  if (rowIndex >= 0) {
+    rowElements[rowIndex].classList.add('current');
+    if (viewer.isPlaying) {
+      rowElements[rowIndex].scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+
+function JumpToEvent(direction) {
+  const eventTimes = viewer.windowSummary.events.map(([eventTime]) => eventTime);
+  const targetTime = direction > 0
+    ? eventTimes.find((eventTime) => eventTime > viewer.time + 1e-3)
+    : eventTimes.filter((eventTime) => eventTime < viewer.time - 1e-3).pop();
+  if (targetTime !== undefined) {
+    Seek(targetTime);
+  }
+}
+
+function StepFrame(direction) {
+  const frameTimes = viewer.bag.frameTimes;
+  const frameIndex = FindLastIndex(frameTimes, viewer.time, (frameTime) => frameTime);
+  const targetIndex = Math.min(Math.max(frameIndex + direction, 0), frameTimes.length - 1);
+  Seek(frameTimes[targetIndex]);
+}
+
+function FillReviewForm() {
+  RenderPerceptionLists();
+  document.getElementById('windowStartInput').value = FormatSeconds(viewer.review.windowStart);
+  document.getElementById('windowEndInput').value = FormatSeconds(viewer.review.windowEnd);
+  document.getElementById('collisionTimeInput').value =
+    typeof viewer.review.collisionTime === 'number' ? FormatSeconds(viewer.review.collisionTime) : '';
+  for (const answerElement of document.querySelectorAll('.answer')) {
+    const fieldName = answerElement.dataset.field;
+    for (const answerButton of answerElement.querySelectorAll('button')) {
+      answerButton.classList.toggle('selected', viewer.review[fieldName] === answerButton.dataset.value);
+    }
+  }
+  for (const textElement of document.querySelectorAll('[data-text-field]')) {
+    textElement.value = viewer.review[textElement.dataset.textField] || '';
+  }
+}
+
+function CreateAnswerButtons() {
+  for (const answerElement of document.querySelectorAll('.answer')) {
+    for (const answerValue of ['yes', 'no']) {
+      const answerButton = document.createElement('button');
+      answerButton.dataset.value = answerValue;
+      answerButton.textContent = answerValue;
+      answerButton.addEventListener('click', () => {
+        const fieldName = answerElement.dataset.field;
+        viewer.review[fieldName] = viewer.review[fieldName] === answerValue ? null : answerValue;
+        MarkChanged();
+        FillReviewForm();
+      });
+      answerElement.append(answerButton);
+    }
+  }
+}
+
+function RenderPerceptionLists() {
+  if (!viewer.bag.isPerceptionTest) {
+    return;
+  }
+  const spanRows = viewer.review.leaderInFrameSpans.map(([spanStart, spanEnd], spanIndex) => {
+    const spanRow = document.createElement('div');
+    spanRow.className = 'spanRow';
+    const spanText = document.createElement('span');
+    spanText.textContent = `${FormatSeconds(spanStart)} - ${spanEnd === null ? 'open' : FormatSeconds(spanEnd)} s`;
+    spanText.addEventListener('click', () => Seek(spanStart));
+    const removeButton = document.createElement('button');
+    removeButton.textContent = 'remove';
+    removeButton.addEventListener('click', () => {
+      viewer.review.leaderInFrameSpans.splice(spanIndex, 1);
+      ChangePerceptionReview();
+    });
+    spanRow.append(spanText, removeButton);
+    return spanRow;
+  });
+  document.getElementById('inFrameSpanList').replaceChildren(...spanRows);
+  const lockRows = viewer.bag.leaderLocks.map(([lockStart, lockEnd, trackId]) => {
+    const lockKey = FormatEventKey('lock', lockStart);
+    const lockRow = document.createElement('div');
+    lockRow.className = 'lockRow';
+    const lockText = document.createElement('span');
+    lockText.textContent = `#${trackId}  ${FormatSeconds(lockStart)} - ${FormatSeconds(lockEnd)} s`;
+    lockText.addEventListener('click', () => Seek(lockStart));
+    lockRow.append(lockText);
+    for (const verdict of ['correct', 'wrong']) {
+      const verdictButton = document.createElement('button');
+      verdictButton.className = verdict + (viewer.review.lockVerdicts[lockKey] === verdict ? ' selected' : '');
+      verdictButton.textContent = verdict;
+      verdictButton.addEventListener('click', () => {
+        viewer.review.lockVerdicts[lockKey] = viewer.review.lockVerdicts[lockKey] === verdict ? null : verdict;
+        ChangePerceptionReview();
+      });
+      lockRow.append(verdictButton);
+    }
+    return lockRow;
+  });
+  document.getElementById('lockList').replaceChildren(...lockRows);
+}
+
+function StartInFrameSpan() {
+  const spans = viewer.review.leaderInFrameSpans;
+  if (spans.some(([, spanEnd]) => spanEnd === null)) {
+    ShowSaveStatus('A span is still open: press "Leaves frame here" first.', 'bad');
+    return;
+  }
+  spans.push([Number(viewer.time.toFixed(3)), null]);
+  spans.sort((first, second) => first[0] - second[0]);
+  ChangePerceptionReview();
+}
+
+function EndInFrameSpan() {
+  const openSpan = viewer.review.leaderInFrameSpans.find(([, spanEnd]) => spanEnd === null);
+  if (!openSpan || viewer.time <= openSpan[0]) {
+    ShowSaveStatus('No open span that starts before the cursor.', 'bad');
+    return;
+  }
+  openSpan[1] = Number(viewer.time.toFixed(3));
+  ChangePerceptionReview();
+}
+
+function ChangePerceptionReview() {
+  MarkChanged();
+  RenderPerceptionLists();
+  DrawTimelineBackground();
+  Render();
+}
+
+function RenderSummaryTable() {
+  const summary = viewer.windowSummary;
+  const navigationReport = viewer.bag.navigationReport;
+  const rows = [
+    ['run duration (s)', summary.runDuration, navigationReport?.runDuration, 2],
+    ['losses', summary.lossCount, navigationReport?.recovery?.lossCount, 0],
+    ['loss time ratio', summary.lossTimeRatio, navigationReport?.leaderLossTimeRatio, 3],
+    ['near collisions', summary.nearCollisionCount, navigationReport?.collision?.nearCollisionCount, 0],
+    ['min clearance (m)', summary.minimumObstacleClearance, navigationReport?.collision?.minimumObstacleClearance, 2],
+    ['average distance (m)', summary.averageDistance, navigationReport?.distance?.averageDistance, 2],
+  ];
+  const tableRows = rows.map(([rowName, windowValue, reportValue, digits]) => {
+    const windowText = FormatValue(windowValue, digits);
+    const reportText = navigationReport ? FormatValue(reportValue, digits) : 'no report';
+    const differentClass = navigationReport && windowText !== reportText ? ' class="different"' : '';
+    return `<tr><td>${rowName}</td><td${differentClass}>${windowText}</td><td>${reportText}</td></tr>`;
+  });
+  document.getElementById('summaryTable').innerHTML =
+    '<tr><th>recomputed</th><th>review window</th><th>navigation report</th></tr>' + tableRows.join('');
+}
+
+function FindMissingAnswers() {
+  const missing = Object.entries(ANSWER_FIELDS)
+    .filter(([fieldName]) => !(viewer.bag.isPerceptionTest && FOLLOW_ONLY_FIELDS.includes(fieldName)))
+    .filter(([fieldName]) => !['yes', 'no'].includes(viewer.review[fieldName]))
+    .map(([, fieldLabel]) => fieldLabel);
+  if (viewer.bag.isPerceptionTest) {
+    return missing.concat(FindMissingPerceptionAnswers());
+  }
+  if (viewer.review.collision === 'yes' && typeof viewer.review.collisionTime !== 'number') {
+    missing.push('collision time');
+  }
+  const unjudgedCount = viewer.windowSummary.events.filter(([eventTime, eventType]) =>
+    JUDGED_EVENT_TYPES.includes(eventType) &&
+    typeof (viewer.review.eventVerdicts[FormatEventKey(eventType, eventTime)] || {}).real !== 'boolean').length;
+  if (unjudgedCount > 0) {
+    missing.push(`${unjudgedCount} events not judged real/false`);
+  }
+  return missing;
+}
+
+function FindMissingPerceptionAnswers() {
+  const missing = [];
+  const spans = viewer.review.leaderInFrameSpans;
+  if (spans.length === 0) {
+    missing.push('no leader-in-frame span marked');
+  }
+  if (spans.some(([, spanEnd]) => spanEnd === null)) {
+    missing.push('one leader-in-frame span is still open');
+  }
+  const unjudgedLockCount = viewer.bag.leaderLocks.filter(([lockStart, lockEnd]) =>
+    lockEnd >= viewer.review.windowStart && lockStart <= viewer.review.windowEnd &&
+    !['correct', 'wrong'].includes(viewer.review.lockVerdicts[FormatEventKey('lock', lockStart)])).length;
+  if (unjudgedLockCount > 0) {
+    missing.push(`${unjudgedLockCount} leader locks not judged correct/wrong`);
+  }
+  return missing;
+}
+
+async function SaveReview() {
+  const missing = FindMissingAnswers();
+  viewer.review.complete = missing.length === 0;
+  viewer.review.savedAt = new Date().toISOString();
+  const response = await fetch(`/api/review?name=${encodeURIComponent(viewer.bagName)}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(viewer.review),
+  });
+  if (!response.ok) {
+    ShowSaveStatus(`Save failed: ${response.status} ${response.statusText}`, 'bad');
+    return;
+  }
+  const result = await response.json();
+  viewer.hasUnsavedChanges = false;
+  ShowSaveStatus(missing.length ? `Saved as incomplete. Missing: ${missing.join(', ')}` : 'Saved, review complete.',
+    missing.length ? 'bad' : 'ok');
+  document.getElementById('reportOutput').textContent = result.markdown;
+  LoadBagList();
+}
+
+function ShowSaveStatus(text, statusClass) {
+  const saveStatus = document.getElementById('saveStatus');
+  saveStatus.textContent = text;
+  saveStatus.className = statusClass;
+}
+
+function MarkChanged() {
+  viewer.hasUnsavedChanges = true;
+  ShowSaveStatus('Unsaved changes.', '');
+}
+
+function FindLastIndex(items, time, GetTime) {
+  let lowIndex = 0;
+  let highIndex = items.length - 1;
+  let foundIndex = -1;
+  while (lowIndex <= highIndex) {
+    const middleIndex = (lowIndex + highIndex) >> 1;
+    if (GetTime(items[middleIndex]) <= time) {
+      foundIndex = middleIndex;
+      lowIndex = middleIndex + 1;
+    } else {
+      highIndex = middleIndex - 1;
+    }
+  }
+  return foundIndex;
+}
+
+function FindLastEntry(series) {
+  const entryIndex = FindLastIndex(series, viewer.time, (entry) => entry[0]);
+  return entryIndex >= 0 ? series[entryIndex] : null;
+}
+
+function FindRecentEntry(series, maxAge) {
+  const entry = FindLastEntry(series);
+  return entry && viewer.time - entry[0] <= maxAge ? entry : null;
+}
+
+function FormatEventKey(eventType, eventTime) {
+  return `${eventType}@${eventTime.toFixed(3)}`;
+}
+
+function FormatSeconds(seconds) {
+  return seconds === null || seconds === undefined ? '-' : seconds.toFixed(2);
+}
+
+function FormatValue(value, digits) {
+  return value === null || value === undefined ? '-' : Number(value).toFixed(digits);
+}
+
+function HandleKey(keyEvent) {
+  if (!viewer.bag || keyEvent.target.closest('input, textarea')) {
+    return;
+  }
+  if (keyEvent.key === ' ') {
+    SetPlaying(!viewer.isPlaying);
+  } else if (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'ArrowRight') {
+    const direction = keyEvent.key === 'ArrowRight' ? 1 : -1;
+    if (keyEvent.shiftKey) {
+      Seek(viewer.time + direction * SECOND_STEP);
+    } else {
+      StepFrame(direction);
+    }
+  } else if (keyEvent.key === '[' || keyEvent.key === ']') {
+    JumpToEvent(keyEvent.key === ']' ? 1 : -1);
+  } else {
+    return;
+  }
+  keyEvent.preventDefault();
+}
+
+frameImage.addEventListener('load', HandleFrameLoaded);
+frameImage.addEventListener('error', () => {
+  viewer.loadingFrameIndex = -1;
+});
+document.addEventListener('keydown', HandleKey);
+document.getElementById('playButton').addEventListener('click', () => SetPlaying(!viewer.isPlaying));
+for (const speedButton of document.querySelectorAll('[data-speed]')) {
+  speedButton.addEventListener('click', () => {
+    viewer.playbackSpeed = Number(speedButton.dataset.speed);
+    for (const otherButton of document.querySelectorAll('[data-speed]')) {
+      otherButton.classList.toggle('selected', otherButton === speedButton);
+    }
+    Render();
+  });
+}
+document.getElementById('windowStartButton').addEventListener('click', () => Seek(viewer.review.windowStart));
+document.getElementById('windowEndButton').addEventListener('click', () => Seek(viewer.review.windowEnd));
+timelineCanvas.addEventListener('mousedown', (mouseEvent) => {
+  viewer.isDraggingTimeline = true;
+  SeekFromTimeline(mouseEvent);
+});
+window.addEventListener('mousemove', (mouseEvent) => {
+  if (viewer.isDraggingTimeline) {
+    SeekFromTimeline(mouseEvent);
+  }
+});
+window.addEventListener('mouseup', () => {
+  viewer.isDraggingTimeline = false;
+});
+window.addEventListener('resize', () => {
+  if (viewer.bag && viewer.windowSummary) {
+    DrawTimelineBackground();
+    Render();
+  }
+});
+window.addEventListener('beforeunload', (unloadEvent) => {
+  if (viewer.hasUnsavedChanges) {
+    unloadEvent.preventDefault();
+  }
+});
+for (const filterId of ['showRosout', 'showDebugLines', 'showRecorderLines']) {
+  document.getElementById(filterId).addEventListener('change', BuildEventRows);
+}
+document.getElementById('windowStartInput').addEventListener('change', (changeEvent) =>
+  SetReviewWindow(Number(changeEvent.target.value), viewer.review.windowEnd));
+document.getElementById('windowEndInput').addEventListener('change', (changeEvent) =>
+  SetReviewWindow(viewer.review.windowStart, Number(changeEvent.target.value)));
+document.getElementById('setWindowStartButton').addEventListener('click', () =>
+  SetReviewWindow(viewer.time, viewer.review.windowEnd));
+document.getElementById('setWindowEndButton').addEventListener('click', () =>
+  SetReviewWindow(viewer.review.windowStart, viewer.time));
+document.getElementById('resetWindowButton').addEventListener('click', () =>
+  SetReviewWindow(viewer.bag.windows.default[0], viewer.bag.windows.default[1]));
+document.getElementById('collisionTimeInput').addEventListener('change', (changeEvent) => {
+  viewer.review.collisionTime = changeEvent.target.value === '' ? null : Number(changeEvent.target.value);
+  MarkChanged();
+});
+document.getElementById('setCollisionTimeButton').addEventListener('click', () => {
+  viewer.review.collisionTime = Number(viewer.time.toFixed(3));
+  MarkChanged();
+  FillReviewForm();
+});
+for (const textElement of document.querySelectorAll('[data-text-field]')) {
+  textElement.addEventListener('input', () => {
+    viewer.review[textElement.dataset.textField] = textElement.value;
+    MarkChanged();
+  });
+}
+document.getElementById('saveButton').addEventListener('click', SaveReview);
+document.getElementById('inFrameStartButton').addEventListener('click', StartInFrameSpan);
+document.getElementById('inFrameEndButton').addEventListener('click', EndInFrameSpan);
+
+CreateAnswerButtons();
+LoadBagList();
+requestAnimationFrame(Animate);
+</script>
+</body>
+</html>
