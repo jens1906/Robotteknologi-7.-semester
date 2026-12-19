@@ -1,0 +1,80 @@
+% Requires \usepackage{booktabs}
+% Table 1: the fake L1 cloud (go2_sim2d fake_cloud) against the Go2's L1, measured from the bags
+% go2_all_topics_6_10_11_28 (G), 2026-11-20/sherch_1120_0945 (S) and Position_nav_lidar_test_1120_0909 (P).
+\begin{table}[htbp]
+  \centering
+  \caption{Fake L1 cloud against the Go2's L1. Robot: measured in the bags (G: \texttt{go2\_all\_topics},
+    S: \texttt{sherch\_1120\_0945}, P: \texttt{Position\_nav\_lidar\_test}; G is the only bag with the raw
+    \texttt{/utlidar/cloud}). Model: the sim's scans in the office world, except where marked
+    \textsuperscript{b} (the model's filter applied to the bag's own raw scans).}
+  \label{tab:fake-cloud-vs-l1}
+  \begin{tabular}{lll}
+    \toprule
+    Property & Robot (bags) & Model \\
+    \midrule
+    Raw points per scan & $4169 \pm 19$ (G) & $4169 \pm 19$ (indoors) \\
+    Step along a scan line & 0.579\textdegree{} (G) & 0.58\textdegree{} \\
+    Points per line & 299 (G) & 310 \\
+    Azimuth step per line & 7.25\textdegree{} (G) & 7.27\textdegree{} \\
+    Scan rate (Hz) & 15.3--15.4 & 15.0 \\
+    \midrule
+    Crop $x<0.31$\,m, $|y|<0.35$\,m: points kept (\%) & 1.9 (G) & 0 \\
+    Kept by range from lidar, 0.3--0.4\,m (\%) & 16 (G) & 12\textsuperscript{b} \\
+    \quad 0.5--0.6\,m & 34 & 42\textsuperscript{b} \\
+    \quad 0.8--1.0\,m & 65 & 73\textsuperscript{b} \\
+    \quad 1.5--2.0\,m & 87 & 99\textsuperscript{b} \\
+    \quad 2.0--3.0\,m & 100 & 100\textsuperscript{b} \\
+    Object points kept, 0.6--0.8 / 0.8--1 / 1--1.5 / 1.5--2\,m (\%) & 40 / 49 / 59 / 74 (G) & 38 / 46 / 61 / 73 \\
+    Floor points kept, same ranges (\%) & 51 / 73 / 77 / 97 (G) & 55 / 93 / 98 / 94 \\
+    \texttt{cloud\_base} points per scan & 1378--1405 (G, S, P) & 1459\textsuperscript{b}; 1615 (office) \\
+    \midrule
+    Floor height in \texttt{base\_link} (m) & $-0.373$ to $-0.381$ & $-0.377$ \\
+    Floor slope along $x$, mean / std (\textdegree) & 0.7--2.5 / 0.95--1.4 & 1.7 / 0.9 \\
+    Floor slope along $y$, mean / std (\textdegree) & 0.1--1.5 / 0.9--1.7 & 0.7 / 0.8 \\
+    Floor spread at 0.6--0.8 / 1.0--1.4 / 1.5--2.1\,m (cm) & 0.46--0.61 / 0.77--0.93 / 0.94--1.24 & 0.41 / 0.72 / 1.22 \\
+    Floor spread at 2.5--3.5 / 3.5--4.9\,m (cm) & 2.2--2.3 / 2.7--3.9 & 1.8 / 2.3 \\
+    Floor error correlation with next point & 0.80 (G) & 0.80 (set) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% Table 2: lidar_graph on the fake cloud. Made from lidar_eval_seed{1,2,3}.json (ros2 run go2_sim2d lidar_eval).
+\begin{table}[htbp]
+  \centering
+  \caption{\texttt{lidar\_graph} (10\,cm grid) on the fake L1 cloud, office world, robot standing at its
+    start pose with exact odometry, 25\,s per run. Position error: 2D distance from the published closest
+    point to the true closest point of the object, or of the 0.5\,m piece it is published in; obstacles
+    more than 30\,cm from any object are left out of it and counted separately. Distance to surface: from
+    the published point to the nearest place on the outline, i.e.\ only the error across the surface. It
+    can be below the cell size because each cell stores the mean position of its points, and it is not a
+    position accuracy.}
+  \label{tab:fake-cloud-lidar-graph}
+  \begin{tabular}{lrrrr}
+    \toprule
+    Metric & Seed 1 & Seed 2 & Seed 3 & Mean \\
+    \midrule
+    Cloud rate (Hz) & 15.0 & 15.0 & 15.0 & 15.0 \\
+    Points per \texttt{cloud\_base} scan & 1618 & 1616 & 1615 & 1616 \\
+    Output rate, \texttt{obstacles\_combined} (Hz) & 15.0 & 15.0 & 15.0 & 15.0 \\
+    Obstacles per message, median & 29 & 29 & 29 & 29 \\
+    Obstacles per message, range & 26--33 & 24--31 & 24--32 & 24--33 \\
+    \midrule
+    Obstacle position error, median (cm) & 5.2 & 5.2 & 5.2 & 5.2 \\
+    Obstacle position error, 95th pct.\ (cm) & 29.6 & 34.9 & 26.9 & 30.5 \\
+    \quad walls and cabinet (static), median (cm) & 5.2 & 5.2 & 5.2 & 5.2 \\
+    \quad walls and cabinet (static), 95th pct.\ (cm) & 24.8 & 25.4 & 25.5 & 25.2 \\
+    \quad people and cart (moving), median (cm) & 32.3 & 28.9 & 30.4 & 30.5 \\
+    \quad people and cart (moving), 95th pct.\ (cm) & 51.4 & 50.7 & 53.3 & 51.8 \\
+    Obstacles $>$30\,cm from any object (\%) & 2.41 & 1.66 & 1.01 & 1.69 \\
+    \midrule
+    Leader \texttt{VISIBLE} (\% of messages) & 96.8 & 97.6 & 97.1 & 97.2 \\
+    Leader position error, median (cm) & 5.3 & 5.6 & 5.3 & 5.4 \\
+    Leader position error, 95th pct.\ (cm) & 39.8 & 34.8 & 36.8 & 37.1 \\
+    \midrule
+    Obstacle distance to surface, median (cm) & 0.4 & 0.4 & 0.4 & 0.4 \\
+    Obstacle distance to surface, 95th pct.\ (cm) & 6.7 & 5.8 & 4.2 & 5.6 \\
+    Leader distance to surface, median (cm) & 0.4 & 0.4 & 0.4 & 0.4 \\
+    Leader distance to surface, 95th pct.\ (cm) & 38.9 & 33.9 & 35.1 & 35.9 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

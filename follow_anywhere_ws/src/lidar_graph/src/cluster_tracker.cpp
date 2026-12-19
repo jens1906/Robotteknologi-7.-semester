@@ -851,6 +851,8 @@ void ClusterTracker::Update(std::vector<Cluster> & clusters, const Pose2 & robot
     for (const auto & point : cluster.points) {
       track->points.push_back(robot.ConvertToOdom(point));
     }
+    track->wallStart = robot.ConvertToOdom(cluster.wallStart);   // NaN stays NaN
+    track->wallEnd = robot.ConvertToOdom(cluster.wallEnd);
     track->positionAtSighting = track->filter.GetPosition();
     track->sigmaAtSighting = track->isChunk ? 0.0 : track->filter.GetPositionSigma();
 
@@ -945,6 +947,10 @@ std::vector<Cluster> ClusterTracker::FindPublishable(const std::vector<Cluster> 
     coastingCluster.trackId = track.id;
     coastingCluster.points = FindTrackPointsNow(track, robot);
     FinalizeCluster(coastingCluster);
+    if (track.isChunk) {
+      coastingCluster.wallStart = robot.ConvertToBase(track.wallStart);
+      coastingCluster.wallEnd = robot.ConvertToBase(track.wallEnd);
+    }
     coastingCluster.velocity = robot.RotateToBase(track.motion);
     coastingCluster.velocitySigma = track.publishedSigma;
     // Extra position uncertainty: how much the filter's uncertainty grew since it was last seen.

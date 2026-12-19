@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y \
     python3-pyqtgraph \
     python3-pyqt6 \
     python3-pytest \
+    libeigen3-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /ros2_ws
@@ -20,7 +21,6 @@ WORKDIR /ros2_ws
 # the same message definitions the robot code uses.
 COPY follow_anywhere_ws/src/unitree_go/      src/unitree_go/
 COPY follow_anywhere_ws/src/unitree_api/     src/unitree_api/
-COPY follow_anywhere_ws/src/go2_bringup/     src/go2_bringup/
 COPY follow_anywhere_ws/src/follow_anywhere_interfaces/ src/follow_anywhere_interfaces/
 
 # ---- Worlds: the same scenes as the Gazebo sim ----

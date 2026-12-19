@@ -335,6 +335,67 @@ TEST(GraphClusters, WallPiecesKeepTheirKeysWhileTheRobotMoves)
   }
 }
 
+TEST(GraphClusters, StraightWallPiecesCarryTheirLine)
+{
+  RollingBitGrid grid;
+  ObjectGraph graph(WallTestParams());
+  const Pose2 robot{0.0, 0.0, 0.3};
+  Feed(grid, CellLine(-10, 10, 1, 0, 25), robot, 3);   // along odom x at y = 1.05 m
+  graph.Build(grid, robot);
+  const auto clusters = ConvertGraphToClusters(graph, robot);
+  ASSERT_GE(clusters.size(), 5u);
+  for (const auto & cluster : clusters) {
+    ASSERT_TRUE(IsFinite(cluster.wallStart));
+    const Point2 start = robot.ConvertToOdom(cluster.wallStart);
+    const Point2 end = robot.ConvertToOdom(cluster.wallEnd);
+    EXPECT_NEAR(start.y, 1.05, 0.01);
+    EXPECT_NEAR(end.y, 1.05, 0.01);
+    // The piece's own extent, not the whole wall's.
+    EXPECT_LE(CalculateDistance(start, end), 0.45);
+  }
+}
+
+TEST(GraphClusters, CornerPieceHasNoLine)
+{
+  RollingBitGrid grid;
+  ObjectGraph graph(WallTestParams());
+  // The corner at cell (22, 17) is in the middle of a 0.5 m chunk.
+  Feed(grid, Join(CellLine(22, -3, 0, 1, 21), CellLine(23, 17, 1, 0, 19)), Pose2{}, 3);
+  graph.Build(grid, Pose2{});
+  int withLine = 0;
+  for (const auto & cluster : ConvertGraphToClusters(graph, Pose2{})) {
+    withLine += IsFinite(cluster.wallStart) ? 1 : 0;
+    if (CalculateDistanceToCluster(cluster, CellCentre(22, 17)) < 0.01) {
+      EXPECT_FALSE(IsFinite(cluster.wallStart));
+    }
+  }
+  EXPECT_GE(withLine, 6);
+}
+
+TEST(GraphClusters, CoastingWallPieceKeepsItsLine)
+{
+  RollingBitGrid grid;
+  ObjectGraph graph(WallTestParams());
+  ClusterTracker tracker;
+  const auto wall = CellLine(-10, 10, 1, 0, 25);
+  for (int cloud = 0; cloud < 8; ++cloud) {
+    grid.Update(wall, Pose2{});
+    graph.Build(grid, Pose2{});
+    auto clusters = ConvertGraphToClusters(graph, Pose2{});
+    tracker.Update(clusters, Pose2{}, true, 0.066 * cloud);
+  }
+  const Pose2 moved{0.2, 0.0, 0.1};
+  std::vector<Cluster> nothing;
+  tracker.Update(nothing, moved, true, 0.066 * 8);
+  const auto coasting = tracker.FindPublishable(nothing, moved, 0.066 * 8);
+  ASSERT_FALSE(coasting.empty());
+  for (const auto & cluster : coasting) {
+    EXPECT_TRUE(cluster.isCoasting);
+    ASSERT_TRUE(IsFinite(cluster.wallStart));
+    EXPECT_NEAR(moved.ConvertToOdom(cluster.wallStart).y, 1.05, 0.01);
+  }
+}
+
 TEST(GraphClusters, ObjectsComeOutInBaseLink)
 {
   RollingBitGrid grid;

@@ -4,7 +4,8 @@
 // - A wall node stays one object inside the graph (its segments), but navigation only gets a closest point and a
 //   line-of-sight point per obstacle, so for the output it is cut into pieces on the graph's chunkSize grid in odom:
 //   each piece is a Cluster with isChunk set and chunkKey its odom chunk cell, so the tracker follows it by that
-//   key while the robot moves.
+//   key while the robot moves. A straight piece also gets its line (wallStart, wallEnd): the direction comes from
+//   the whole fitted segment, the ends from the piece's own cells, so a door between two pieces stays open.
 // Clusters come out in base_link of `robot`.
 #pragma once
 

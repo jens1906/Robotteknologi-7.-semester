@@ -82,6 +82,8 @@ struct GraphSegment
 {
   Point2 start;
   Point2 end;
+  std::size_t firstCell = 0;       // the cells it was fitted to: [firstCell, endCell) of ObjectGraph::GetCells()
+  std::size_t endCell = 0;
 };
 
 class ObjectGraph
@@ -100,6 +102,7 @@ public:
   std::size_t GetSegmentCount() const {return segmentCount;}
   const GraphSegment & GetSegment(std::size_t index) const {return segments[index];}
   double GetChunkSize() const {return params.chunkSize;}
+  double GetSegmentTolerance() const {return params.segmentTolerance;}
 
 private:
   struct Run
@@ -117,7 +120,7 @@ private:
   void LinkRuns();
   void ContractComponents(RollingBitGrid & grid, const Pose2 & robot);
   void SplitAndFit(std::size_t firstCell, std::size_t endCell, int depth);
-  void AddSegment(const Point2 & start, const Point2 & end);
+  void AddSegment(const Point2 & start, const Point2 & end, std::size_t firstCell, std::size_t endCell);
 
   GraphParams params;
   // Fixed-capacity work arrays, sized in the constructor.

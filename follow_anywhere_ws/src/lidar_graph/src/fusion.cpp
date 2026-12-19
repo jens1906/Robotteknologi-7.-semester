@@ -253,6 +253,8 @@ FusionOutput Fusion::Fuse(const FusionInput & input, const std::vector<Cluster> 
     lidarObstacle.data.velocity = cluster.velocity;
     lidarObstacle.data.positionSigma = CalculateClusterSigma(cluster);
     lidarObstacle.data.velocitySigma = cluster.velocitySigma;
+    lidarObstacle.data.wallStart = cluster.wallStart;
+    lidarObstacle.data.wallEnd = cluster.wallEnd;
     output.obstacles.push_back(lidarObstacle);
   }
   return output;

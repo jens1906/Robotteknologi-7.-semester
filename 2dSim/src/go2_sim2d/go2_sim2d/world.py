@@ -10,8 +10,9 @@ from go2_scenarios import scene
 
 from go2_sim2d.geometry import Circle, from_scene
 
-# Footprint of a person seen from above.
+# Footprint of a person seen from above, and their height (for the fake 3D lidar cloud).
 PERSON_RADIUS = 0.25
+PERSON_HEIGHT = 1.75
 
 
 class World:
@@ -23,6 +24,9 @@ class World:
         self.movers = loaded['movers']
         self.people = loaded['people']
         self.static_shapes = [from_scene(o) for o in self.static]
+        # Heights above the floor (box size z, cylinder length, wall height), for the 3D cloud.
+        self.static_heights = [scene.height(o) for o in self.static]
+        self.mover_heights = [scene.height(m) for m in self.movers]
         self._mover_paths = [(scene.timeline(m), float(m.get('start_delay', 0.0)))
                              for m in self.movers]
         self._people_paths = [(scene.timeline(p), float(p.get('start_delay', 0.0)))

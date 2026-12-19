@@ -64,6 +64,8 @@ struct ObstacleData
   Point2 velocity;
   double positionSigma = NOT_A_NUMBER;
   double velocitySigma = NOT_A_NUMBER;
+  Point2 wallStart = MakeNotANumberPoint();     // line of a straight wall piece, NaN = not a wall
+  Point2 wallEnd = MakeNotANumberPoint();
 };
 
 // One obstacle of the fused output and where it came from.

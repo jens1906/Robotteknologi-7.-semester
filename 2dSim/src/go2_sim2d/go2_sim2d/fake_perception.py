@@ -19,6 +19,9 @@ obstacle_model:
                              at `camera_rate` Hz, the scan built from the clusters
   ideal                      one exact obstacle per object in the sensor fields (the old model),
                              everything at `rate` Hz, the scan ray cast at `scan_rate` Hz
+  camera                     only the camera part (perception_node): the leader and the people
+                             the camera sees, at `camera_rate` Hz, no scan. For the real lidar
+                             nodes fed by fake_cloud (launch/lidar_sim.launch.py)
 
 Noise, sensor fields and the other parameters: perception.Params, lidar_mimic.LidarMimicParams
 (as mimic_<name>) and config/perception.yaml.
@@ -56,8 +59,9 @@ class FakePerceptionNode(Node):
             setattr(params, f.name, list(value) if isinstance(value, (list, tuple)) else value)
         seed = self.get_parameter('seed').value
         self.model = self.declare_parameter('obstacle_model', 'lidar_obstacles').value
-        if self.model not in ('lidar_obstacles', 'ideal'):
-            raise ValueError(f"obstacle_model must be lidar_obstacles or ideal, not '{self.model}'")
+        if self.model not in ('lidar_obstacles', 'ideal', 'camera'):
+            raise ValueError(f"obstacle_model must be lidar_obstacles, ideal or camera, "
+                             f"not '{self.model}'")
         camera_rate = self.declare_parameter('camera_rate', 8.0).value
         mimic = LidarMimicParams()
         for f in dataclasses.fields(LidarMimicParams):
@@ -90,6 +94,12 @@ class FakePerceptionNode(Node):
                 f'fake_perception started (ideal obstacles): lidar {params.lidar_fov_deg:.0f} deg '
                 f'{params.lidar_range_max:.0f} m, camera {params.camera_fov_deg:.0f} deg '
                 f'{params.camera_range_max:.0f} m, noise x{params.noise_scale}')
+        elif self.model == 'camera':
+            self.create_timer(1.0 / camera_rate, self._camera_only)
+            self.get_logger().info(
+                f'fake_perception started (camera only): {camera_rate:.0f} Hz '
+                f'{params.camera_fov_deg:.0f} deg {params.camera_range_max:.0f} m, people and '
+                f'the leader; noise x{params.noise_scale}')
         else:
             self.create_timer(1.0 / camera_rate, self._camera_frame)
             self.create_timer(1.0 / rate, self._lidar_cloud)
@@ -160,6 +170,19 @@ class FakePerceptionNode(Node):
                 leader.closest_point = cluster.closest
                 leader.position_uncertainty = self.mimic.lidar_sigma(cluster.closest)
         self._send_leader(leader, now)
+
+    def _camera_only(self) -> None:
+        """What perception_node (the camera part) publishes: the leader and the people the camera
+        identifies, nothing from the lidar. Remap to /perception/camera/* for lidar_graph."""
+        if self._robot is None:
+            return
+        now = self.get_clock().now()
+        t = now.nanoseconds * 1e-9
+        seen = [d for d in self.perception.detect(self._robot, self._entities(), t)
+                if d.sensors & SENSOR_CAMERA and d.class_id in (CLASS_PERSON, CLASS_LEADER)]
+        leader, people = self.leader_tracker.update(seen, self.leader_id, self._robot, t)
+        self._send_leader(leader, now)
+        self._send_obstacles(people, now)
 
     def _nearest_cluster(self, point, sigma):
         return self.mimic.nearest(point, sigma)  # only looked at: the cloud's fusion owns them

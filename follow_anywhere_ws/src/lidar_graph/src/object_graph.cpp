@@ -210,10 +210,10 @@ void ObjectGraph::ContractComponents(RollingBitGrid & grid, const Pose2 & robot)
   }
 }
 
-void ObjectGraph::AddSegment(const Point2 & start, const Point2 & end)
+void ObjectGraph::AddSegment(const Point2 & start, const Point2 & end, std::size_t firstCell, std::size_t endCell)
 {
   if (segmentCount < segments.size()) {   // over capacity: dropped
-    segments[segmentCount++] = GraphSegment{start, end};
+    segments[segmentCount++] = GraphSegment{start, end, firstCell, endCell};
   }
 }
 
@@ -266,7 +266,7 @@ void ObjectGraph::SplitAndFit(std::size_t firstCell, std::size_t endCell, int de
   const Point2 lineEnd{meanX + maximumAlong * directionX, meanY + maximumAlong * directionY};
   const bool straightEnough = farthestOff <= params.segmentTolerance;
   if (straightEnough || depth >= params.maxSplitDepth || count < 4) {
-    AddSegment(lineStart, lineEnd);
+    AddSegment(lineStart, lineEnd, firstCell, endCell);
     return;
   }
   // Split at the farthest cell's position along the line; if that leaves a side with fewer than 2 cells (the
@@ -283,7 +283,7 @@ void ObjectGraph::SplitAndFit(std::size_t firstCell, std::size_t endCell, int de
   }
   if (middle == firstCell || middle == endCell) {
     // Cannot split (all cells at one position along the line): keep as one segment.
-    AddSegment(lineStart, lineEnd);
+    AddSegment(lineStart, lineEnd, firstCell, endCell);
     return;
   }
   SplitAndFit(firstCell, middle, depth + 1);

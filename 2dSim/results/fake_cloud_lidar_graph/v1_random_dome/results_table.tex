@@ -1,0 +1,27 @@
+% Requires \usepackage{booktabs}
+\begin{table}[htbp]
+  \centering
+  \caption{\texttt{lidar\_graph} on the 2D sim's fake L1 cloud (\texttt{fake\_cloud}), office world,
+    robot standing at its start pose, 25\,s per run. Error is the distance from a published
+    point to the true outline of the nearest object (obstacles) or of the leader.}
+  \label{tab:fake-cloud-lidar-graph}
+  \begin{tabular}{lrrrr}
+    \toprule
+    Metric & Seed 1 & Seed 2 & Seed 3 & Mean \\
+    \midrule
+    Cloud rate (Hz) & 15.0 & 15.0 & 15.0 & 15.0 \\
+    Points per cloud & 4143 & 4143 & 4144 & 4144 \\
+    Output rate, \texttt{obstacles\_combined} (Hz) & 15.0 & 15.0 & 15.0 & 15.0 \\
+    Obstacles per message, median & 40 & 39 & 40 & 40 \\
+    Obstacles per message, range & 31--46 & 32--44 & 35--46 & 31--46 \\
+    \midrule
+    Obstacle error, median (cm) & 3.2 & 3.2 & 3.2 & 3.2 \\
+    Obstacle error, 95th pct.\ (cm) & 4.6 & 4.6 & 4.6 & 4.6 \\
+    Obstacles $>$30\,cm off (\%) & 0.44 & 0.38 & 0.44 & 0.42 \\
+    \midrule
+    Leader \texttt{VISIBLE} (\% of messages) & 96.5 & 97.3 & 97.1 & 97.0 \\
+    Leader error, median (cm) & 6.6 & 6.8 & 7.2 & 6.9 \\
+    Leader error, 95th pct.\ (cm) & 28.0 & 32.1 & 26.4 & 28.8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
