@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(navigation_cpp)
+project(better_nav)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,7 +46,7 @@ target_link_libraries(follow_leader_cpp Eigen3::Eigen ${OSQP_TARGET} Threads::Th
   ${geometry_msgs_TARGETS} ${nav_msgs_TARGETS} ${std_msgs_TARGETS})
 
 # Optional parts of the QP; the defaults are at the top of main.cpp.
-foreach(flag NAV_WALL_LINES NAV_LOS)
+foreach(flag NAV_WALL_LINES NAV_LOS NAV_THREE_POINTS)
   if(DEFINED ${flag})
     target_compile_definitions(follow_leader_cpp PRIVATE ${flag}=$<BOOL:${${flag}}>)
   endif()

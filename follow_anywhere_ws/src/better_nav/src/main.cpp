@@ -1,11 +1,14 @@
 // Optional parts of the QP, 1 = on, 0 = off. Change them here, or build with
-// --cmake-args -DNAV_WALL_LINES=0 -DNAV_LOS=0. A part that is off is not in the
+// --cmake-args -DNAV_WALL_LINES=0 -DNAV_LOS=0 -DNAV_THREE_POINTS=0. A part that is off is not in the
 // QP at all: no variables, no rows, and the buffers get smaller with it.
 #ifndef NAV_WALL_LINES
 #define NAV_WALL_LINES 1 // walls as lines, 0: as their nearest points
 #endif
 #ifndef NAV_LOS
 #define NAV_LOS 1 // keep obstacles out of the line of sight to the leader
+#endif
+#ifndef NAV_THREE_POINTS
+#define NAV_THREE_POINTS 1 // robot as centre, front and back point, 0: centre
 #endif
 
 #include <algorithm>
@@ -73,12 +76,14 @@ constexpr int MAX_OBSTACLES = 10;
 constexpr int PREDICTION_HORIZON = 15;
 constexpr bool USE_WALL_LINES = NAV_WALL_LINES != 0;
 constexpr bool USE_LOS = NAV_LOS != 0;
+constexpr bool USE_THREE_POINTS = NAV_THREE_POINTS != 0;
 
 // Variable order and exact sizes of the QP. build_qp() asserts the sizes, so
 // update the counts here when adding a row, a variable or a matrix entry.
 struct QpLayout {
   static constexpr int N = PREDICTION_HORIZON, M = MAX_OBSTACLES;
   static constexpr int LOS = USE_LOS ? 1 : 0;
+  static constexpr int EXTRA = USE_THREE_POINTS ? 2 : 0; // front, back point
 
   // First index of each block: x, u, s, l, m, h, d
   static constexpr int X = 0;
@@ -91,10 +96,12 @@ struct QpLayout {
   static constexpr int VARS = DEAD + 3 * N;
 
   // Per step: dynamics 3, speed limits 3, deadband 6, vision 5.
-  // Per obstacle: margin, s and h bounds; with LOS its row and the l bound.
-  static constexpr int ROWS = 3 + N * (17 + M * (3 + 2 * LOS));
+  // Per obstacle: margin, s and h bounds; with LOS its row and the l bound;
+  // with three points a margin row for the front and the back point.
+  static constexpr int ROWS = 3 + N * (17 + M * (3 + 2 * LOS + EXTRA));
   // Triplets. Per step: dynamics 15, speed limits 3, deadband 9, vision 10.
-  static constexpr int A_NNZ = 3 + N * (37 + M * (6 + 4 * LOS));
+  // Per obstacle point row: x, y, (heading,) s, h.
+  static constexpr int A_NNZ = 3 + N * (37 + M * (6 + 4 * LOS + 5 * EXTRA));
   // Per step: vision 2, leader 3, search path 2, heading 1, R 3, S 3 (and 6
   // more to the step before).
   static constexpr int P_NNZ = N * (14 + M * (2 + LOS)) + 6 * (N - 1);
@@ -267,6 +274,16 @@ private:
   // optimum is ~1/3 of v_ref; with the lead the robot drives at the speed limits, as when
   // following. Near the path end the reference clamps to the end, so it still stops there.
   double search_lead = 0.8;
+  // [m] body of the Go2. With three points the front and back point sit
+  // (length - width) / 2 ahead of and behind the centre on the body x-axis, so
+  // each covers its end of the rectangle with radius hypot(width/2, width/2).
+  // The margins are tuned for one point, a circle of radius length/2; with three
+  // points they shrink by the difference, so the robot may come closer sideways
+  // while its ends keep their clearance.
+  double robot_length = 0.70;
+  double robot_width = 0.31;
+  double body_point_offset = 0.0;  // derived
+  double body_margin_shrink = 0.0; // derived
   rclcpp::Time leader_stamp;
 
   // The robot does not move for commands below the deadband (vx, vy, wz; fitted
@@ -349,6 +366,14 @@ public:
     search_heading_weight =
         declare_parameter("search_heading_weight", search_heading_weight);
     search_lead = declare_parameter("search_lead", search_lead);
+    robot_length = declare_parameter("robot_length", robot_length);
+    robot_width = declare_parameter("robot_width", robot_width);
+    if (USE_THREE_POINTS) {
+      body_point_offset = std::max(0.0, (robot_length - robot_width) / 2.0);
+      body_margin_shrink =
+          robot_length / 2.0 - std::hypot(robot_length / 2.0 - body_point_offset,
+                                          robot_width / 2.0);
+    }
     const double rate = declare_parameter("rate", 15.0);
     dt = 1.0 / rate;
     deadband = declare_parameter("deadband", deadband);
@@ -362,9 +387,10 @@ public:
     answer_timer->cancel();
 
     RCLCPP_INFO(get_logger(),
-                "QP: %d variables, %d constraints (wall lines %s, LOS %s)",
+                "QP: %d variables, %d constraints (wall lines %s, LOS %s, "
+                "three points %s)",
                 QpLayout::VARS, QpLayout::ROWS, USE_WALL_LINES ? "on" : "off",
-                USE_LOS ? "on" : "off");
+                USE_LOS ? "on" : "off", USE_THREE_POINTS ? "on" : "off");
     A_c.reserve(QpLayout::A_NNZ);
     P_c.reserve(QpLayout::P_NNZ);
     l.reserve(QpLayout::ROWS);
@@ -632,8 +658,10 @@ public:
     Eigen::Vector2d p = Eigen::Vector2d::Zero();
     double t = 0.0;
 
-    double hard_margin = 0.3;
-    double soft_margin = 0.5;
+    double hard_margin = 0.3 - body_margin_shrink;
+    // Margins from the centre for one point; three points shrink them (see
+    // robot_length).
+    double soft_margin = 0.5 - body_margin_shrink;
     double leader_margin = 1.5;
     double margin_cost = 20.0;
     double margin_cost_linear = 5.0;
@@ -884,49 +912,70 @@ public:
               obs.near_pos + obs_vel * t_pred; // predicted, absolute
           const Eigen::Vector2d ab =
               obs_vel * look_ahead; // swept segment a -> a+ab
-
-          double tau = 0.0;
           const double ab2 = ab.squaredNorm();
-          if (ab2 > 1e-9)
-            tau = std::clamp((p - a).dot(ab) / ab2, 0.0, 1.0);
-          Eigen::Vector2d obs_mov =
-              a + tau * ab; // closest point of segment to p
-          Eigen::Vector2d obs_pos = obs_mov - p;
-          const double obs_dist = obs_pos.norm();
-
-          Eigen::Vector2d obs_dir;
-          if (obs_dist > 1e-6)
-            obs_dir = obs_pos / obs_dist;
-          else if (ab2 > 1e-9)
-            obs_dir = Eigen::Vector2d(-ab.y(), ab.x())
-                          .normalized(); // on the segment: push sideways
-          else
-            obs_dir = Eigen::Vector2d::UnitX();
-
           double obs_margin =
               obs.pos_std + std::min(obs.vel_std * t_pred, max_vel_margin);
 
-          if (USE_WALL_LINES && obs.is_wall) {
-            const HalfPlane h =
-                wall_half_plane(obs, p, travel, soft_margin + obs_margin);
-            obs_dir = h.dir;
-            obs_mov = h.point;
-          }
+          // Half-plane dir.(point - x) >= margin for a robot point at pos.
+          auto obstacle_half_plane = [&](const Eigen::Vector2d &pos) {
+            double tau = 0.0;
+            if (ab2 > 1e-9)
+              tau = std::clamp((pos - a).dot(ab) / ab2, 0.0, 1.0);
+            const Eigen::Vector2d near =
+                a + tau * ab; // closest point of segment to pos
+            const Eigen::Vector2d rel = near - pos;
+            const double dist = rel.norm();
+            Eigen::Vector2d dir;
+            if (dist > 1e-6)
+              dir = rel / dist;
+            else if (ab2 > 1e-9)
+              dir = Eigen::Vector2d(-ab.y(), ab.x())
+                        .normalized(); // on the segment: push sideways
+            else
+              dir = Eigen::Vector2d::UnitX();
+            if (USE_WALL_LINES && obs.is_wall)
+              return wall_half_plane(obs, pos, travel,
+                                     soft_margin + obs_margin);
+            return HalfPlane{dir, near};
+          };
 
-          int row_idx = add_row(soft_margin + obs_margin - obs_dir.dot(obs_mov),
-                                OSQP_INFTY);
-          // soft_margin - obs_dir.dot(obs_mov) <= -obs_dir.dot(x_{k+1}) +
-          // s_{i,k} <= inf
-          A_c.emplace_back(row_idx, xi(0, k + 1), -obs_dir(0));
-          A_c.emplace_back(row_idx, xi(1, k + 1), -obs_dir(1));
+          const HalfPlane hp = obstacle_half_plane(p);
+          int row_idx =
+              add_row(soft_margin + obs_margin - hp.dir.dot(hp.point),
+                      OSQP_INFTY);
+          // soft_margin - dir.(point) <= -dir.(x_{k+1}) + s_{i,k} + h_{i,k}
+          A_c.emplace_back(row_idx, xi(0, k + 1), -hp.dir(0));
+          A_c.emplace_back(row_idx, xi(1, k + 1), -hp.dir(1));
           A_c.emplace_back(row_idx, si(i, k), 1.0);
           A_c.emplace_back(row_idx, h_ik, 1.0);
 
+          // Front and back point at x + o*e(theta), e = (cos, sin), linearised
+          // around the nominal heading t:
+          //   x + o*e(t) + o*e'(t)*(theta - t),  e' = (-sin, cos).
+          // They share the obstacle's slacks, which then cover the worst point.
+          if constexpr (USE_THREE_POINTS) {
+            const Eigen::Vector2d e(std::cos(t), std::sin(t));
+            const Eigen::Vector2d e_perp(-e.y(), e.x());
+            for (const double o : {body_point_offset, -body_point_offset}) {
+              const HalfPlane hq = obstacle_half_plane(p + o * e);
+              const double turn = o * hq.dir.dot(e_perp);
+              const int row = add_row(soft_margin + obs_margin -
+                                          hq.dir.dot(hq.point) +
+                                          o * hq.dir.dot(e) - turn * t,
+                                      OSQP_INFTY);
+              A_c.emplace_back(row, xi(0, k + 1), -hq.dir(0));
+              A_c.emplace_back(row, xi(1, k + 1), -hq.dir(1));
+              A_c.emplace_back(row, xi(2, k + 1), -turn);
+              A_c.emplace_back(row, si(i, k), 1.0);
+              A_c.emplace_back(row, h_ik, 1.0);
+            }
+          }
+
           if constexpr (USE_LOS) {
-            obs_pos = obs.los_pos;
+            Eigen::Vector2d obs_pos = obs.los_pos;
             obs_pos(0) += obs_vel(0) * t_pred;
             obs_pos(1) += obs_vel(1) * t_pred;
-            obs_mov = obs_pos;
+            const Eigen::Vector2d obs_mov = obs_pos;
             obs_pos(0) -= p(0);
             obs_pos(1) -= p(1);
 
@@ -958,6 +1007,15 @@ public:
           A_c.emplace_back(row_idx, xi(1, k + 1), 0.0);
           A_c.emplace_back(row_idx, si(i, k), 0.0);
           A_c.emplace_back(row_idx, h_ik, 0.0);
+
+          if constexpr (USE_THREE_POINTS) {
+            for (int j = 0; j < 2; ++j) { // dummies, keep sparsity fixed
+              const int row = add_row(-OSQP_INFTY, OSQP_INFTY);
+              for (const int c : {xi(0, k + 1), xi(1, k + 1), xi(2, k + 1),
+                                  si(i, k), h_ik})
+                A_c.emplace_back(row, c, 0.0);
+            }
+          }
 
           if constexpr (USE_LOS) {
             int los_row = add_row(-OSQP_INFTY,
