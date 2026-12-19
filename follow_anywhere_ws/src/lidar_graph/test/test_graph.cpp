@@ -328,7 +328,81 @@ TEST(ObjectGraph, CornerIsTwoSegments)
   }
 }
 
+TEST(ObjectGraph, NarrowRecessIsClosedByTheWallLine)
+{
+  RollingBitGrid grid;
+  ObjectGraph graph(WallTestParams());
+  const auto wall = Join(CellLine(20, -15, 0, 1, 13), CellLine(20, 2, 0, 1, 13));
+  const auto recess = Join(Join(CellLine(21, -3, 1, 0, 7), CellLine(21, 2, 1, 0, 7)), CellLine(28, -2, 0, 1, 4));
+  Feed(grid, Join(wall, recess), Pose2{}, 3);
+  graph.Build(grid, Pose2{});
+  ASSERT_EQ(graph.GetNodeCount(), 1u);
+  EXPECT_EQ(graph.GetSegmentCount(), 1u);
+  bool closedInFront = false;
+  for (const auto & cluster : ConvertGraphToClusters(graph, Pose2{})) {
+    for (const auto & point : cluster.points) {
+      EXPECT_LT(point.x, 2.15);
+    }
+    closedInFront = closedInFront || CalculateDistance(cluster.closest, Point2{2.05, 0.0}) < 0.05;
+  }
+  EXPECT_TRUE(closedInFront);
+}
+
+TEST(ObjectGraph, DoorwayStaysOpen)
+{
+  RollingBitGrid grid;
+  ObjectGraph graph(WallTestParams());
+  const auto wall = Join(CellLine(20, -15, 0, 1, 11), CellLine(20, 5, 0, 1, 10));
+  const auto backRoom = Join(Join(CellLine(21, -5, 1, 0, 3), CellLine(21, 5, 1, 0, 3)), CellLine(24, -5, 0, 1, 11));
+  Feed(grid, Join(wall, backRoom), Pose2{}, 3);
+  graph.Build(grid, Pose2{});
+  ASSERT_EQ(graph.GetNodeCount(), 1u);
+  bool backRoomVisible = false;
+  for (const auto & cluster : ConvertGraphToClusters(graph, Pose2{})) {
+    for (const auto & point : cluster.points) {
+      EXPECT_FALSE(point.x < 2.2 && std::abs(point.y) < 0.3);
+      backRoomVisible = backRoomVisible || (point.x > 2.3 && std::abs(point.y) < 0.3);
+    }
+  }
+  EXPECT_TRUE(backRoomVisible);
+}
+
+TEST(ObjectGraph, CabinetInFrontOfTheWallKeepsItsFront)
+{
+  RollingBitGrid grid;
+  ObjectGraph graph(WallTestParams());
+  const auto cabinet = Join(Join(CellLine(17, -1, 0, 1, 3), CellLine(18, -1, 0, 1, 3)), CellLine(19, -1, 0, 1, 3));
+  Feed(grid, Join(CellLine(20, -15, 0, 1, 30), cabinet), Pose2{}, 3);
+  graph.Build(grid, Pose2{});
+  ASSERT_EQ(graph.GetNodeCount(), 1u);
+  double nearestFront = 10.0;
+  for (const auto & cluster : ConvertGraphToClusters(graph, Pose2{})) {
+    if (std::abs(cluster.closest.y) < 0.2) {
+      nearestFront = std::min(nearestFront, cluster.closest.x);
+    }
+  }
+  EXPECT_LT(nearestFront, 1.8);
+}
+
 // ===== Adapter =====================================================================================================
+
+TEST(GraphClusters, StraightWallPiecesAreAtMostOneChunkLong)
+{
+  RollingBitGrid grid;
+  ObjectGraph graph(WallTestParams());
+  Feed(grid, CellLine(20, -15, 1, 1, 30), Pose2{}, 3);
+  graph.Build(grid, Pose2{});
+  const auto clusters = ConvertGraphToClusters(graph, Pose2{});
+  EXPECT_GE(clusters.size(), 13u);
+  for (const auto & cluster : clusters) {
+    EXPECT_TRUE(cluster.isChunk);
+    for (const auto & first : cluster.points) {
+      for (const auto & second : cluster.points) {
+        EXPECT_LE(CalculateDistance(first, second), 0.3 + 1e-6);
+      }
+    }
+  }
+}
 
 TEST(GraphClusters, WallPiecesKeepTheirKeysWhileTheRobotMoves)
 {

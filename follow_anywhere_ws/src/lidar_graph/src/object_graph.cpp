@@ -9,6 +9,15 @@
 namespace lidar_graph
 {
 
+namespace
+{
+
+constexpr int RANSAC_ITERATIONS = 48;
+constexpr double MINIMUM_SAMPLE_DISTANCE = 0.2;
+constexpr unsigned RANSAC_SEED = 1;
+
+}  // namespace
+
 ObjectGraph::ObjectGraph(GraphParams graphParams)
 : params(graphParams)
 {
@@ -16,6 +25,7 @@ ObjectGraph::ObjectGraph(GraphParams graphParams)
   params.maxNodes = std::max(1, params.maxNodes);
   params.maxSegments = std::max(1, params.maxSegments);
   params.maxReach = std::max(1, params.maxReach);
+  params.minLineCells = std::max(2, params.minLineCells);
   runs.resize(static_cast<std::size_t>(params.maxRuns));
   parent.resize(static_cast<std::size_t>(params.maxRuns));
   componentOfRun.resize(static_cast<std::size_t>(params.maxRuns));
@@ -210,89 +220,163 @@ void ObjectGraph::ContractComponents(RollingBitGrid & grid, const Pose2 & robot)
   }
 }
 
-void ObjectGraph::AddSegment(const Point2 & start, const Point2 & end)
+bool ObjectGraph::AddRun(const Point2 & lineMean, const Point2 & direction, double startAlong, double endAlong,
+  const Pose2 & robot)
 {
-  if (segmentCount < segments.size()) {   // over capacity: dropped
-    segments[segmentCount++] = GraphSegment{start, end};
+  if (segmentCount >= segments.size()) {
+    return false;
   }
-}
-
-// Pass 3: fits a line to cells [firstCell, endCell); splits at the farthest cell when it is too far off.
-void ObjectGraph::SplitAndFit(std::size_t firstCell, std::size_t endCell, int depth)
-{
-  const std::size_t count = endCell - firstCell;
-  if (count == 0) {
-    return;
-  }
-  // Principal axis from the moments (relative to the mean, for precision).
-  double meanX = 0.0;
-  double meanY = 0.0;
-  for (std::size_t cell = firstCell; cell < endCell; ++cell) {
-    meanX += cells[cell].position.x;
-    meanY += cells[cell].position.y;
-  }
-  meanX /= static_cast<double>(count);
-  meanY /= static_cast<double>(count);
-  double covarianceXX = 0.0;
-  double covarianceXY = 0.0;
-  double covarianceYY = 0.0;
-  for (std::size_t cell = firstCell; cell < endCell; ++cell) {
-    const double offsetX = cells[cell].position.x - meanX;
-    const double offsetY = cells[cell].position.y - meanY;
-    covarianceXX += offsetX * offsetX;
-    covarianceXY += offsetX * offsetY;
-    covarianceYY += offsetY * offsetY;
-  }
-  const double angle = 0.5 * std::atan2(2.0 * covarianceXY, covarianceXX - covarianceYY);
-  const double directionX = std::cos(angle);
-  const double directionY = std::sin(angle);
-  double minimumAlong = std::numeric_limits<double>::infinity();
-  double maximumAlong = -std::numeric_limits<double>::infinity();
-  double farthestOff = 0.0;
-  double farthestAlong = 0.0;
-  for (std::size_t cell = firstCell; cell < endCell; ++cell) {
-    const double offsetX = cells[cell].position.x - meanX;
-    const double offsetY = cells[cell].position.y - meanY;
-    const double along = offsetX * directionX + offsetY * directionY;
-    const double off = std::abs(-offsetX * directionY + offsetY * directionX);
-    minimumAlong = std::min(minimumAlong, along);
-    maximumAlong = std::max(maximumAlong, along);
-    if (off > farthestOff) {
-      farthestOff = off;
-      farthestAlong = along;
+  const double robotOffset = -(robot.x - lineMean.x) * direction.y + (robot.y - lineMean.y) * direction.x;
+  const double robotSide = robotOffset > 0.0 ? 1.0 : -1.0;
+  const bool canAbsorb = std::abs(robotOffset) > params.segmentTolerance;
+  GraphSegment & segment = segments[segmentCount++];
+  segment.start = {lineMean.x + startAlong * direction.x, lineMean.y + startAlong * direction.y};
+  segment.end = {lineMean.x + endAlong * direction.x, lineMean.y + endAlong * direction.y};
+  segment.firstFrontCell = frontCells.size();
+  for (std::size_t cell = 0; cell < remainingCells.size(); ++cell) {
+    if (remainingTaken[cell]) {
+      continue;
+    }
+    const double offsetX = remainingCells[cell].x - lineMean.x;
+    const double offsetY = remainingCells[cell].y - lineMean.y;
+    const double along = offsetX * direction.x + offsetY * direction.y;
+    const double sideOffset = robotSide * (-offsetX * direction.y + offsetY * direction.x);
+    if (along < startAlong - 1e-9 || along > endAlong + 1e-9) {
+      continue;
+    }
+    if (std::abs(sideOffset) <= params.segmentTolerance) {
+      remainingTaken[cell] = 1;
+      if (sideOffset > 0.0) {
+        frontCells.push_back(remainingCells[cell]);
+      }
+    } else if (canAbsorb && sideOffset < 0.0 && along > startAlong + params.segmentTolerance &&
+      along < endAlong - params.segmentTolerance)
+    {
+      remainingTaken[cell] = 1;
     }
   }
-  const Point2 lineStart{meanX + minimumAlong * directionX, meanY + minimumAlong * directionY};
-  const Point2 lineEnd{meanX + maximumAlong * directionX, meanY + maximumAlong * directionY};
-  const bool straightEnough = farthestOff <= params.segmentTolerance;
-  if (straightEnough || depth >= params.maxSplitDepth || count < 4) {
-    AddSegment(lineStart, lineEnd);
-    return;
+  segment.frontCellCount = frontCells.size() - segment.firstFrontCell;
+  return true;
+}
+
+void ObjectGraph::FitWallLines(GraphNode & node, const Pose2 & robot)
+{
+  remainingCells.clear();
+  for (std::size_t cell = node.firstCell; cell < node.firstCell + node.cellCount; ++cell) {
+    remainingCells.push_back(cells[cell].position);
   }
-  // Split at the farthest cell's position along the line; if that leaves a side with fewer than 2 cells (the
-  // farthest cell is at an end), split in the middle instead.
-  auto partitionAt = [&](double splitAlong) {
-      return static_cast<std::size_t>(std::partition(cells.begin() + static_cast<std::ptrdiff_t>(firstCell),
-               cells.begin() + static_cast<std::ptrdiff_t>(endCell), [&](const GraphCell & cell) {
-                 return (cell.position.x - meanX) * directionX + (cell.position.y - meanY) * directionY < splitAlong;
-               }) - cells.begin());
-    };
-  std::size_t middle = partitionAt(farthestAlong);
-  if (middle - firstCell < 2 || endCell - middle < 2) {
-    middle = partitionAt(0.5 * (minimumAlong + maximumAlong));
+  remainingTaken.assign(remainingCells.size(), 0);
+  std::uniform_int_distribution<std::size_t> pickCell(0, remainingCells.size() - 1);
+  for (int line = 0; line < params.maxWallLines; ++line) {
+    const auto untaken = static_cast<int>(std::count(remainingTaken.begin(), remainingTaken.end(), 0));
+    if (untaken < params.minLineCells) {
+      break;
+    }
+    Point2 bestPoint;
+    Point2 bestNormal;
+    int bestInliers = 0;
+    for (int iteration = 0; iteration < RANSAC_ITERATIONS; ++iteration) {
+      const std::size_t first = pickCell(randomGenerator);
+      const std::size_t second = pickCell(randomGenerator);
+      if (remainingTaken[first] || remainingTaken[second]) {
+        continue;
+      }
+      const double length = CalculateDistance(remainingCells[first], remainingCells[second]);
+      if (length < MINIMUM_SAMPLE_DISTANCE) {
+        continue;
+      }
+      const Point2 normal{-(remainingCells[second].y - remainingCells[first].y) / length,
+        (remainingCells[second].x - remainingCells[first].x) / length};
+      int inliers = 0;
+      for (std::size_t cell = 0; cell < remainingCells.size(); ++cell) {
+        const double offset = (remainingCells[cell].x - remainingCells[first].x) * normal.x +
+          (remainingCells[cell].y - remainingCells[first].y) * normal.y;
+        inliers += !remainingTaken[cell] && std::abs(offset) <= params.segmentTolerance ? 1 : 0;
+      }
+      if (inliers > bestInliers) {
+        bestInliers = inliers;
+        bestPoint = remainingCells[first];
+        bestNormal = normal;
+      }
+    }
+    if (bestInliers < params.minLineCells) {
+      break;
+    }
+    double meanX = 0.0;
+    double meanY = 0.0;
+    double covarianceXX = 0.0;
+    double covarianceXY = 0.0;
+    double covarianceYY = 0.0;
+    int count = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+      for (std::size_t cell = 0; cell < remainingCells.size(); ++cell) {
+        const double offset = (remainingCells[cell].x - bestPoint.x) * bestNormal.x +
+          (remainingCells[cell].y - bestPoint.y) * bestNormal.y;
+        if (remainingTaken[cell] || std::abs(offset) > params.segmentTolerance) {
+          continue;
+        }
+        if (pass == 0) {
+          meanX += remainingCells[cell].x;
+          meanY += remainingCells[cell].y;
+          ++count;
+        } else {
+          const double offsetX = remainingCells[cell].x - meanX;
+          const double offsetY = remainingCells[cell].y - meanY;
+          covarianceXX += offsetX * offsetX;
+          covarianceXY += offsetX * offsetY;
+          covarianceYY += offsetY * offsetY;
+        }
+      }
+      if (pass == 0) {
+        meanX /= count;
+        meanY /= count;
+      }
+    }
+    const double angle = 0.5 * std::atan2(2.0 * covarianceXY, covarianceXX - covarianceYY);
+    Point2 direction{std::cos(angle), std::sin(angle)};
+    if (direction.x < 0.0 || (direction.x == 0.0 && direction.y < 0.0)) {
+      direction = {-direction.x, -direction.y};
+    }
+    const Point2 lineMean{meanX, meanY};
+    inlierAlong.clear();
+    for (std::size_t cell = 0; cell < remainingCells.size(); ++cell) {
+      const double offsetX = remainingCells[cell].x - meanX;
+      const double offsetY = remainingCells[cell].y - meanY;
+      if (!remainingTaken[cell] && std::abs(-offsetX * direction.y + offsetY * direction.x) <= params.segmentTolerance) {
+        inlierAlong.push_back(offsetX * direction.x + offsetY * direction.y);
+      }
+    }
+    if (static_cast<int>(inlierAlong.size()) < params.minLineCells) {
+      break;
+    }
+    std::sort(inlierAlong.begin(), inlierAlong.end());
+    double runStart = inlierAlong.front();
+    for (std::size_t index = 1; index <= inlierAlong.size(); ++index) {
+      if (index == inlierAlong.size() || inlierAlong[index] - inlierAlong[index - 1] > params.maxFillGap) {
+        if (!AddRun(lineMean, direction, runStart, inlierAlong[index - 1], robot)) {
+          break;
+        }
+        if (index < inlierAlong.size()) {
+          runStart = inlierAlong[index];
+        }
+      }
+    }
   }
-  if (middle == firstCell || middle == endCell) {
-    // Cannot split (all cells at one position along the line): keep as one segment.
-    AddSegment(lineStart, lineEnd);
-    return;
+  node.firstLeftover = leftoverCells.size();
+  for (std::size_t cell = 0; cell < remainingCells.size(); ++cell) {
+    if (!remainingTaken[cell]) {
+      leftoverCells.push_back(remainingCells[cell]);
+    }
   }
-  SplitAndFit(firstCell, middle, depth + 1);
-  SplitAndFit(middle, endCell, depth + 1);
+  node.leftoverCount = leftoverCells.size() - node.firstLeftover;
 }
 
 void ObjectGraph::Build(RollingBitGrid & grid, const Pose2 & robot)
 {
   segmentCount = 0;
+  frontCells.clear();
+  leftoverCells.clear();
+  randomGenerator.seed(RANSAC_SEED);
   ExtractRuns(grid, robot);
   LinkRuns();
   ContractComponents(grid, robot);
@@ -307,7 +391,7 @@ void ObjectGraph::Build(RollingBitGrid & grid, const Pose2 & robot)
     if (!current.isWall) {
       continue;
     }
-    SplitAndFit(current.firstCell, current.firstCell + current.cellCount, 0);
+    FitWallLines(current, robot);
   }
 }
 

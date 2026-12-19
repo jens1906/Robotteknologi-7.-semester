@@ -81,6 +81,7 @@ struct FusionParams
   double matchSigmas = 3.0;
   double stickyBonus = 0.2;
   double personMemoryTime = 3.0;
+  double leaderFootprint = 0.6;
   std::array<double, 2> lidarRangeStd{0.02, 0.005};
   double minimumPositionUncertainty = 0.05;
   Point2 cameraPosition{0.30, 0.0};   // base_link; start of the line of sight

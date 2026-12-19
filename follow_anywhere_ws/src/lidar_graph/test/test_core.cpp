@@ -274,6 +274,26 @@ TEST(Fusion, LeaderKeepsPerceptionPositionAndLineOfSightFromLidar)
   EXPECT_LT(los.y, 0.3);   // the blocker's point nearest the line y = 0
 }
 
+TEST(Fusion, PiecesInsideTheLeaderFootprintAreTheLeader)
+{
+  auto points = blob(2.0, 0.0, 0.05);
+  for (const auto & piece : {blob(2.45, 0.2, 0.05), blob(3.0, 0.0, 0.05)}) {
+    points.insert(points.end(), piece.begin(), piece.end());
+  }
+  const auto clusters = MakeClusters(points);
+  ASSERT_EQ(clusters.size(), 3u);
+  FusionInput in;
+  in.hasCamera = true;
+  in.leader.status = LEADER_VISIBLE;
+  in.leader.closest = {1.95, 0.0};
+  in.leader.lastKnown = {1.95, 0.0};
+  Fusion fusion;
+  const auto out = fusion.Fuse(in, clusters, 0.0);
+  EXPECT_EQ(std::count(out.clusterOwner.begin(), out.clusterOwner.end(), OWNER_LEADER), 2);
+  ASSERT_EQ(out.obstacles.size(), 1u);
+  EXPECT_NEAR(out.obstacles[0].data.closest.x, 2.95, 0.01);
+}
+
 // Checks that a LOST leader gets nothing from the lidar: perception's last known point is kept, and the old
 // cluster is an obstacle that is still a person.
 TEST(Fusion, LostLeaderGetsNothingFromLidar)

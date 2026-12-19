@@ -1,10 +1,11 @@
 // Object graph -> the Cluster list the tracker, the fusion and the scan already use. No ROS.
 //
 // - An object node (not a wall) becomes one Cluster: its points are the node's cell positions.
-// - A wall node stays one object inside the graph (its segments), but navigation only gets a closest point and a
-//   line-of-sight point per obstacle, so for the output it is cut into pieces on the graph's chunkSize grid in odom:
-//   each piece is a Cluster with isChunk set and chunkKey its odom chunk cell, so the tracker follows it by that
-//   key while the robot moves.
+// - A wall node stays one object inside the graph (its lines), but navigation only gets a closest point and a
+//   line-of-sight point per obstacle, so for the output each line is cut into chunkSize pieces along it, on a grid
+//   anchored in odom (piece borders do not move while the wall grows). A piece is the line itself plus the wall
+//   cells in front of it; the wall's leftover cells are cut on the chunkSize grid in odom. Every piece is a Cluster
+//   with isChunk set.
 // Clusters come out in base_link of `robot`.
 #pragma once
 

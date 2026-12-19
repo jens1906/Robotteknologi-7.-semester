@@ -143,6 +143,15 @@ FusionOutput Fusion::Fuse(const FusionInput & input, const std::vector<Cluster> 
     output.clusterOwner[pair.clusterIndex] =
       people[pair.personIndex].index == LEADER_PERSON ? OWNER_LEADER : people[pair.personIndex].index;
   }
+  if (output.leader.status == LEADER_VISIBLE && IsFinite(output.leader.closest)) {
+    for (std::size_t clusterIndex = 0; clusterIndex < clusters.size(); ++clusterIndex) {
+      if (output.clusterOwner[clusterIndex] == OWNER_NONE &&
+        CalculateDistanceToCluster(clusters[clusterIndex], output.leader.closest) <= params.leaderFootprint)
+      {
+        output.clusterOwner[clusterIndex] = OWNER_LEADER;
+      }
+    }
+  }
 
   // --- 2a. leader
   // The leader stays as perception reported it. Its matched cluster is only marked as the leader's (not an

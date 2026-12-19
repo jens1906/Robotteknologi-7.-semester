@@ -83,7 +83,9 @@ inline PipelineParams DeclarePipelineParameters(rclcpp::Node & node)
   DeclareNodeParameter(node, "wallEnterRadius", graphParams.wallEnterRadius);
   DeclareNodeParameter(node, "wallExitRadius", graphParams.wallExitRadius);
   DeclareNodeParameter(node, "segmentTolerance", graphParams.segmentTolerance);
-  DeclareNodeParameter(node, "maxSplitDepth", graphParams.maxSplitDepth);
+  DeclareNodeParameter(node, "maxFillGap", graphParams.maxFillGap);
+  DeclareNodeParameter(node, "minLineCells", graphParams.minLineCells);
+  DeclareNodeParameter(node, "maxWallLines", graphParams.maxWallLines);
   DeclareNodeParameter(node, "wallChunk", graphParams.chunkSize);
 
   // Tracking parameters

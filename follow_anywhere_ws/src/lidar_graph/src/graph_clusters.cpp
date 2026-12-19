@@ -42,8 +42,9 @@ std::vector<Cluster> ConvertGraphToClusters(const ObjectGraph & graph, const Pos
     }
     // Wall: its cells sorted by chunk cell, one piece per chunk cell.
     wallCells.clear();
-    for (std::size_t cell = node.firstCell; cell < node.firstCell + node.cellCount; ++cell) {
-      wallCells.emplace_back(MakeChunkKey(cells[cell].position, chunkSize), cells[cell].position);
+    const auto & leftoverCells = graph.GetLeftoverCells();
+    for (std::size_t cell = node.firstLeftover; cell < node.firstLeftover + node.leftoverCount; ++cell) {
+      wallCells.emplace_back(MakeChunkKey(leftoverCells[cell], chunkSize), leftoverCells[cell]);
     }
     std::sort(wallCells.begin(), wallCells.end(),
       [](const auto & first, const auto & second) {return first.first < second.first;});
@@ -59,6 +60,41 @@ std::vector<Cluster> ConvertGraphToClusters(const ObjectGraph & graph, const Pos
       FinalizeCluster(piece);
       clusters.push_back(std::move(piece));
       start = end;
+    }
+  }
+  const auto & frontCells = graph.GetFrontCells();
+  const Point2 robotPosition{robot.x, robot.y};
+  for (std::size_t segmentIndex = 0; segmentIndex < graph.GetSegmentCount(); ++segmentIndex) {
+    const GraphSegment & segment = graph.GetSegment(segmentIndex);
+    const double length = CalculateDistance(segment.start, segment.end);
+    const Point2 direction = length > 1e-9 ?
+      Point2{(segment.end.x - segment.start.x) / length, (segment.end.y - segment.start.y) / length} : Point2{1.0, 0.0};
+    auto Along = [&](const Point2 & point) {return point.x * direction.x + point.y * direction.y;};
+    const double startAlong = Along(segment.start);
+    const double endAlong = startAlong + length;
+    auto PointAt = [&](double along) {
+        return Point2{segment.start.x + (along - startAlong) * direction.x,
+          segment.start.y + (along - startAlong) * direction.y};
+      };
+    const auto firstPiece = static_cast<std::int64_t>(std::floor(startAlong / chunkSize));
+    const auto lastPiece = std::max(firstPiece, static_cast<std::int64_t>(std::floor((endAlong - 1e-9) / chunkSize)));
+    for (std::int64_t pieceIndex = firstPiece; pieceIndex <= lastPiece; ++pieceIndex) {
+      const double from = std::max(startAlong, static_cast<double>(pieceIndex) * chunkSize);
+      const double to = std::min(endAlong, static_cast<double>(pieceIndex + 1) * chunkSize);
+      Cluster piece;
+      piece.points.push_back(robot.ConvertToBase(PointAt(from)));
+      piece.points.push_back(robot.ConvertToBase(PointAt(to)));
+      piece.points.push_back(robot.ConvertToBase(PointAt(std::clamp(Along(robotPosition), from, to))));
+      for (std::size_t cell = segment.firstFrontCell; cell < segment.firstFrontCell + segment.frontCellCount; ++cell) {
+        const double cellAlong = Along(frontCells[cell]);
+        if (cellAlong >= from - 1e-9 && cellAlong <= to + 1e-9) {
+          piece.points.push_back(robot.ConvertToBase(frontCells[cell]));
+        }
+      }
+      piece.isChunk = true;
+      piece.chunkKey = MakeChunkKey(PointAt(0.5 * (from + to)), chunkSize);
+      FinalizeCluster(piece);
+      clusters.push_back(std::move(piece));
     }
   }
   return clusters;

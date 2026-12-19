@@ -191,6 +191,7 @@ public:
     DeclareParameter("matchSigmas", fusionParams.matchSigmas);
     DeclareParameter("stickyBonus", fusionParams.stickyBonus);
     DeclareParameter("personMemoryTime", fusionParams.personMemoryTime);
+    DeclareParameter("leaderFootprint", fusionParams.leaderFootprint);
     // The fusion uses the same lidar range noise as the tracker, so it is only declared once (lidarRangeStd).
     fusionParams.lidarRangeStd = pipelineParams.tracker.lidarRangeStd;
     DeclareParameter("minimumPositionUncertainty", fusionParams.minimumPositionUncertainty);
