@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -187,6 +188,8 @@ private:
   double robot_width = 0.31;
   double body_point_offset = 0.0;
   double body_margin_shrink = 0.0;
+  std::vector<double> deadband = {0.04, 0.06, 0.04};
+  std::vector<double> deadband_weight = {1.0, 1.8, 0.04};
   rclcpp::Time leader_stamp;
 
   Command cmd;
@@ -267,15 +270,19 @@ public:
     body_margin_shrink =
         robot_length / 2.0 -
         std::hypot(robot_length / 2.0 - body_point_offset, robot_width / 2.0);
+    deadband = declare_parameter("deadband", deadband);
+    deadband_weight = declare_parameter("deadband_weight", deadband_weight);
+    if (deadband.size() != 3 || deadband_weight.size() != 3)
+      throw std::invalid_argument("deadband, deadband_weight: need vx, vy, wz");
     const double rate = declare_parameter("rate", 15.0);
     dt = 1.0 / rate;
     timer = create_wall_timer(duration<double>(dt),
                               [this]() { this->timer_callback(); });
 
     constexpr int N = PREDICTION_HORIZON, M = MAX_OBSTACLES;
-    constexpr int QP_VARS = 3 * (N + 1) + 3 * N + 3 * M * N + 2 * N;
-    constexpr int QP_ROWS = 3 + N * (11 + 7 * M);
-    constexpr int QP_A_NNZ = 3 + N * (28 + 20 * M);
+    constexpr int QP_VARS = 3 * (N + 1) + 3 * N + 3 * M * N + 2 * N + 3 * N;
+    constexpr int QP_ROWS = 3 + N * (17 + 7 * M);
+    constexpr int QP_A_NNZ = 3 + N * (37 + 20 * M);
     constexpr int QP_P_NNZ = N * (20 + 3 * M);
 
     A_c.reserve(QP_A_NNZ);
@@ -458,13 +465,15 @@ public:
     const int N = PREDICTION_HORIZON, M = MAX_OBSTACLES;
     const int NX = 3 * (N + 1), NU = NX + 3 * N, NS = NU + M * N;
     const int NL = NS + N * M, NM = NL + 2 * N;
-    const int n_vars = NM + M * N; // x, u, s, l, m, h
+    const int NH = NM + M * N;
+    const int n_vars = NH + 3 * N; // x, u, s, l, m, h, d
     auto xi = [&](int r, int k) { return 3 * k + r; };
     auto ui = [&](int r, int k) { return NX + 3 * k + r; };
     auto si = [&](int i, int k) { return NU + M * k + i; };
     auto li = [&](int i, int k) { return NS + M * k + i; };
     auto mi = [&](int i, int k) { return NL + 2 * k + i; };
     auto hi = [&](int i, int k) { return NM + M * k + i; };
+    auto di = [&](int r, int k) { return NH + 3 * k + r; };
 
     A_c.clear();
     l.clear();
@@ -558,8 +567,10 @@ public:
 
       A_c.emplace_back(add_row(-speed_limit[3], speed_limit[3]), ui(2, k),
                        1.0); // wz limit
+      Eigen::Vector3d u_nom = Eigen::Vector3d::Zero();
       if (last_path_valid) {
         int idx = std::min(k + 1, PREDICTION_HORIZON - 1);
+        u_nom = last_path.col(idx);
         double cos_t = std::cos(t);
         double sin_t = std::sin(t);
         p(0) += last_path(0, idx) * dt * cos_t - last_path(1, idx) * dt * sin_t;
@@ -591,6 +602,16 @@ public:
                          1.0); // vx limit
         A_c.emplace_back(add_row(-speed_limit[1], speed_limit[1]), ui(1, k),
                          1.0); // vy limit
+      }
+      for (int r = 0; r < 3; ++r) {
+        const bool active = std::abs(u_nom(r)) > 1e-3;
+        const double side = u_nom(r) < 0.0 ? -1.0 : 1.0;
+        const int deadband_row =
+            add_row(active ? deadband[r] : -OSQP_INFTY, OSQP_INFTY);
+        A_c.emplace_back(deadband_row, ui(r, k), active ? side : 0.0);
+        A_c.emplace_back(deadband_row, di(r, k), active ? 1.0 : 0.0);
+        A_c.emplace_back(add_row(0.0, OSQP_INFTY), di(r, k), 1.0);
+        q[di(r, k)] += deadband_weight[r];
       }
       const int vx = ui(0, k), vy = ui(1, k);
       const int m_cone = mi(0, k), m_back = mi(1, k);
