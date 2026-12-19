@@ -93,6 +93,11 @@ struct Obstacle {
   bool is_person = false; // may start moving at any time, also while standing
 };
 
+struct HalfPlane {
+  Eigen::Vector2d dir;
+  Eigen::Vector2d point;
+};
+
 struct Leader {
   bool has_leader = false;
   Eigen::Vector2d pol =
@@ -178,6 +183,10 @@ private:
   // optimum is ~1/3 of v_ref; with the lead the robot drives at the speed limits, as when
   // following. Near the path end the reference clamps to the end, so it still stops there.
   double search_lead = 0.8;
+  double robot_length = 0.70;
+  double robot_width = 0.31;
+  double body_point_offset = 0.0;
+  double body_margin_shrink = 0.0;
   rclcpp::Time leader_stamp;
 
   Command cmd;
@@ -252,6 +261,12 @@ public:
     search_heading_weight =
         declare_parameter("search_heading_weight", search_heading_weight);
     search_lead = declare_parameter("search_lead", search_lead);
+    robot_length = declare_parameter("robot_length", robot_length);
+    robot_width = declare_parameter("robot_width", robot_width);
+    body_point_offset = std::max(0.0, (robot_length - robot_width) / 2.0);
+    body_margin_shrink =
+        robot_length / 2.0 -
+        std::hypot(robot_length / 2.0 - body_point_offset, robot_width / 2.0);
     const double rate = declare_parameter("rate", 15.0);
     dt = 1.0 / rate;
     timer = create_wall_timer(duration<double>(dt),
@@ -259,8 +274,8 @@ public:
 
     constexpr int N = PREDICTION_HORIZON, M = MAX_OBSTACLES;
     constexpr int QP_VARS = 3 * (N + 1) + 3 * N + 3 * M * N + 2 * N;
-    constexpr int QP_ROWS = 3 + N * (11 + 5 * M);
-    constexpr int QP_A_NNZ = 3 + N * (28 + 10 * M);
+    constexpr int QP_ROWS = 3 + N * (11 + 7 * M);
+    constexpr int QP_A_NNZ = 3 + N * (28 + 20 * M);
     constexpr int QP_P_NNZ = N * (20 + 3 * M);
 
     A_c.reserve(QP_A_NNZ);
@@ -475,8 +490,8 @@ public:
     Eigen::Vector2d p = Eigen::Vector2d::Zero();
     double t = 0.0;
 
-    double hard_margin = 0.3;
-    double soft_margin = 0.5;
+    double hard_margin = 0.3 - body_margin_shrink;
+    double soft_margin = 0.5 - body_margin_shrink;
     double leader_margin = 1.5;
     double margin_cost = 20.0;
     double margin_cost_linear = 5.0;
@@ -706,23 +721,23 @@ public:
           const Eigen::Vector2d ab =
               obs_vel * look_ahead; // swept segment a -> a+ab
 
-          double tau = 0.0;
           const double ab2 = ab.squaredNorm();
-          if (ab2 > 1e-9)
-            tau = std::clamp((p - a).dot(ab) / ab2, 0.0, 1.0);
-          Eigen::Vector2d obs_mov =
-              a + tau * ab; // closest point of segment to p
-          Eigen::Vector2d obs_pos = obs_mov - p;
-          const double obs_dist = obs_pos.norm();
-
-          Eigen::Vector2d obs_dir;
-          if (obs_dist > 1e-6)
-            obs_dir = obs_pos / obs_dist;
-          else if (ab2 > 1e-9)
-            obs_dir = Eigen::Vector2d(-ab.y(), ab.x())
-                          .normalized(); // on the segment: push sideways
-          else
-            obs_dir = Eigen::Vector2d::UnitX();
+          auto obstacle_half_plane = [&](const Eigen::Vector2d &pos) {
+            double tau = 0.0;
+            if (ab2 > 1e-9)
+              tau = std::clamp((pos - a).dot(ab) / ab2, 0.0, 1.0);
+            const Eigen::Vector2d near =
+                a + tau * ab; // closest point of segment to pos
+            const Eigen::Vector2d rel = near - pos;
+            const double dist = rel.norm();
+            if (dist > 1e-6)
+              return HalfPlane{rel / dist, near};
+            if (ab2 > 1e-9)
+              return HalfPlane{Eigen::Vector2d(-ab.y(), ab.x())
+                                   .normalized(), // on the segment: push sideways
+                               near};
+            return HalfPlane{Eigen::Vector2d::UnitX(), near};
+          };
 
           // People grow their margin even while standing; other obstacles
           // only while moving.
@@ -732,19 +747,35 @@ public:
           double obs_margin =
               obs.pos_std + std::min(growth_speed * t_pred, max_vel_margin);
 
-          int row_idx = add_row(soft_margin + obs_margin - obs_dir.dot(obs_mov),
-                                OSQP_INFTY);
-          // soft_margin - obs_dir.dot(obs_mov) <= -obs_dir.dot(x_{k+1}) +
-          // s_{i,k} <= inf
-          A_c.emplace_back(row_idx, xi(0, k + 1), -obs_dir(0));
-          A_c.emplace_back(row_idx, xi(1, k + 1), -obs_dir(1));
+          const HalfPlane centre = obstacle_half_plane(p);
+          int row_idx = add_row(
+              soft_margin + obs_margin - centre.dir.dot(centre.point), OSQP_INFTY);
+          // soft_margin - dir.dot(point) <= -dir.dot(x_{k+1}) + s_{i,k} <= inf
+          A_c.emplace_back(row_idx, xi(0, k + 1), -centre.dir(0));
+          A_c.emplace_back(row_idx, xi(1, k + 1), -centre.dir(1));
           A_c.emplace_back(row_idx, si(i, k), 1.0);
           A_c.emplace_back(row_idx, h_ik, 1.0);
 
-          obs_pos = obs.los_pos;
+          const Eigen::Vector2d heading_dir(std::cos(t), std::sin(t));
+          const Eigen::Vector2d heading_normal(-heading_dir.y(), heading_dir.x());
+          for (const double offset : {body_point_offset, -body_point_offset}) {
+            const HalfPlane end = obstacle_half_plane(p + offset * heading_dir);
+            const double turn = offset * end.dir.dot(heading_normal);
+            const int end_row =
+                add_row(soft_margin + obs_margin - end.dir.dot(end.point) +
+                            offset * end.dir.dot(heading_dir) - turn * t,
+                        OSQP_INFTY);
+            A_c.emplace_back(end_row, xi(0, k + 1), -end.dir(0));
+            A_c.emplace_back(end_row, xi(1, k + 1), -end.dir(1));
+            A_c.emplace_back(end_row, xi(2, k + 1), -turn);
+            A_c.emplace_back(end_row, si(i, k), 1.0);
+            A_c.emplace_back(end_row, h_ik, 1.0);
+          }
+
+          Eigen::Vector2d obs_pos = obs.los_pos;
           obs_pos(0) += obs_vel(0) * t_pred;
           obs_pos(1) += obs_vel(1) * t_pred;
-          obs_mov = obs_pos;
+          const Eigen::Vector2d obs_mov = obs_pos;
           obs_pos(0) -= p(0);
           obs_pos(1) -= p(1);
 
@@ -786,6 +817,13 @@ public:
           A_c.emplace_back(row_idx, xi(1, k + 1), 0.0);
           A_c.emplace_back(row_idx, si(i, k), 0.0);
           A_c.emplace_back(row_idx, h_ik, 0.0);
+
+          for (int end = 0; end < 2; ++end) {
+            const int end_row = add_row(-OSQP_INFTY, OSQP_INFTY);
+            for (const int column :
+                 {xi(0, k + 1), xi(1, k + 1), xi(2, k + 1), si(i, k), h_ik})
+              A_c.emplace_back(end_row, column, 0.0);
+          }
 
           int los_row =
               add_row(-OSQP_INFTY, OSQP_INFTY); // dummy, keeps sparsity fixed
