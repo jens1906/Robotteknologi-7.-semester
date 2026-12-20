@@ -513,7 +513,7 @@ public:
     Eigen::Vector2d p = Eigen::Vector2d::Zero();
     double t = 0.0;
 
-    double leader_margin = 1.5;
+    double leader_margin = 1.08;
     double margin_cost = 20.0;
     double margin_cost_linear = 5.0;
     // exact penalty on breaking the hard margin; keeps the QP always feasible
