@@ -85,7 +85,7 @@ from perception.velocity_tracker import (VELOCITY_SETTING_DEFAULTS, BuildMeasure
                                          MakeStillRobotPose, VelocityTracker)
 
 # Parameter defaults (set in config/perception_params.yaml, the leader settings have their defaults in leader_manager.py)
-DETECTOR_MODEL_FILE = 'yolo26n-pose.pt'
+DETECTOR_MODEL_FILE = 'yolo26s-pose.pt'
 DETECTOR_IMAGE_SIZE = 640
 MINIMUM_BOX_SIZE_PIXELS = 24
 TRACKER_CONFIG_FILE = 'botsort.yaml'

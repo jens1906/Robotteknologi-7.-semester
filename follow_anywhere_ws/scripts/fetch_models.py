@@ -15,7 +15,7 @@ from ultralytics.utils.downloads import attempt_download_asset
 # Models
 MODELS_FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                              'src', 'perception', 'resource', 'models')
-YOLO_MODEL_FILE = 'yolo26n-pose.pt'
+YOLO_MODEL_FILE = 'yolo26s-pose.pt'
 
 # OSNet-AIN: torchreid (MIT) model code at a fixed commit + its MSMT17 weights, split into backbone + head
 TORCHREID_SOURCE_URL = ('https://raw.githubusercontent.com/KaiyangZhou/deep-person-reid/'
