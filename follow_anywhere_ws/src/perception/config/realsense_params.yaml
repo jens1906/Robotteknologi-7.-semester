@@ -1,4 +1,4 @@
 # Settings of the RealSense driver's image_transport plugins. Loaded by launch/perception.launch.py
-# through rs_launch.py's config_file. Names: <topic without the node's namespace, '/' -> '.'>.enable_pub_plugins.
+# into the driver's parameters. Names: <topic without the node's namespace, '/' -> '.'>.enable_pub_plugins.
 camera.color.image_raw.enable_pub_plugins: ['image_transport/raw']
 camera.aligned_depth_to_color.image_raw.enable_pub_plugins: ['image_transport/raw']

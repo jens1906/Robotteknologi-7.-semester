@@ -17,11 +17,11 @@ import os
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition, UnlessCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import ComposableNodeContainer, Node
+from launch_ros.descriptions import ComposableNode
 
 # Camera mounting in the params file -> static_transform_publisher arguments
 CAMERA_MOUNT_ARGUMENTS = {'cameraX': '--x', 'cameraY': '--y', 'cameraZ': '--z',
@@ -55,32 +55,38 @@ def generate_launch_description():
     # colour + depth aligned to colour, 640x480 at 30 fps. Topics: /camera/camera/color/image_raw,
     # /camera/camera/aligned_depth_to_color/image_raw, /camera/camera/color/camera_info.
     # The driver also publishes the TF from camera_link to its optical frames.
-    realsense = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(os.path.join(
-            get_package_share_directory('realsense2_camera'), 'launch', 'rs_launch.py')),
-        launch_arguments={
-            'enable_color': 'true',
-            'enable_depth': 'true',
-            'align_depth.enable': 'true',
-            'rgb_camera.color_profile': '640x480x30',
-            'depth_module.depth_profile': '640x480x30',
-            'config_file': os.path.join(share, 'config', 'realsense_params.yaml'),
-        }.items(),
-        condition=IfCondition(LaunchConfiguration('startCamera')))
-
-    color_compress = Node(
-        package='image_transport', executable='republish', name='color_compress',
-        parameters=[{'in_transport': 'raw', 'out_transport': 'compressed',
-                     'out.compressed.jpeg_quality': 90}],  # MEASURED: 90 KB/frame, PSNR 38 dB on the 1119 bags
-        remappings=[('in', '/camera/camera/color/image_raw'),
-                    ('out/compressed', '/camera/camera/color/image_raw/compressed')],
-        condition=IfCondition(LaunchConfiguration('startCamera')))
-    depth_compress = Node(
-        package='image_transport', executable='republish', name='depth_compress',
-        parameters=[{'in_transport': 'raw', 'out_transport': 'compressedDepth',
-                     'out.compressedDepth.png_level': 1}],  # MEASURED: lossless, 219 KB, ~10 ms/frame on the laptop (default 9: ~300 ms)
-        remappings=[('in', '/camera/camera/aligned_depth_to_color/image_raw'),
-                    ('out/compressedDepth', '/camera/camera/aligned_depth_to_color/image_raw/compressedDepth')],
+    cameraSettings = {
+        'enable_color': True,
+        'enable_depth': True,
+        'align_depth.enable': True,
+        'rgb_camera.color_profile': '640x480x30',
+        'depth_module.depth_profile': '640x480x30',
+    }
+    with open(os.path.join(share, 'config', 'realsense_params.yaml')) as realsenseParamsFile:
+        cameraSettings.update(yaml.safe_load(realsenseParamsFile))
+    intraProcess = [{'use_intra_process_comms': True}]
+    camera = ComposableNodeContainer(
+        package='rclcpp_components', executable='component_container_mt', name='camera_container', namespace='',
+        output='screen',
+        composable_node_descriptions=[
+            ComposableNode(
+                package='realsense2_camera', plugin='realsense2_camera::RealSenseNodeFactory',
+                name='camera', namespace='camera', parameters=[cameraSettings], extra_arguments=intraProcess),
+            ComposableNode(
+                package='image_transport', plugin='image_transport::Republisher', name='color_compress',
+                parameters=[{'in_transport': 'raw', 'out_transport': 'compressed',
+                             'out.compressed.jpeg_quality': 90}],  # MEASURED: 90 KB/frame, PSNR 38 dB on the 1119 bags
+                remappings=[('in', '/camera/camera/color/image_raw'),
+                            ('out/compressed', '/camera/camera/color/image_raw/compressed')],
+                extra_arguments=intraProcess),
+            ComposableNode(
+                package='image_transport', plugin='image_transport::Republisher', name='depth_compress',
+                parameters=[{'in_transport': 'raw', 'out_transport': 'compressedDepth',
+                             'out.compressedDepth.png_level': 1}],  # MEASURED: lossless, 219 KB, ~10 ms/frame on the laptop (default 9: ~300 ms)
+                remappings=[('in', '/camera/camera/aligned_depth_to_color/image_raw'),
+                            ('out/compressedDepth', '/camera/camera/aligned_depth_to_color/image_raw/compressedDepth')],
+                extra_arguments=intraProcess),
+        ],
         condition=IfCondition(LaunchConfiguration('startCamera')))
 
     # base_link -> camera_link: connects the camera to the robot (the Go2 publishes no TF for it), from the params file
@@ -126,5 +132,5 @@ def generate_launch_description():
         package='perception', executable='perception_node', name='perception_node', output='screen',
         parameters=[LaunchConfiguration('paramsFile'), {'use_sim_time': LaunchConfiguration('useSimTime')}])
 
-    return LaunchDescription([*args, realsense, color_compress, depth_compress, camera_mount, camera_optical, depth_cloud,
+    return LaunchDescription([*args, camera, camera_mount, camera_optical, depth_cloud,
                               color_republish, depth_republish, perception])
