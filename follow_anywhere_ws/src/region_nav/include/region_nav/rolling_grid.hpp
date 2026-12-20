@@ -51,7 +51,7 @@ namespace region_nav
 using HitBits = std::uint32_t;
 constexpr int HIT_HISTORY_BITS = 32;
 
-// Settings of the grid (same names in the yaml).
+// Settings of the grid (parameter names the same; values in region_lidar.cpp).
 struct RollingGridParams
 {
   int gridCells = 128;          // N, cells per side (power of two, multiple of 64): 128 x 0.1 m = 12.8 m

@@ -24,7 +24,7 @@ namespace region_nav
 // is rejected: the caller skips it and repeats its last output. After maxSkipped rejected clouds in a row the
 // next one is accepted anyway, so a lidar that really went quiet does not freeze the old obstacles.
 
-// Settings of the gate (emptyCloudFraction, emptyCloudPoints, maxSkippedClouds in the yaml).
+// Settings of the gate (parameters emptyCloudFraction, emptyCloudPoints, maxSkippedClouds).
 struct CloudGateParams
 {
   double minFraction = 0.3;
@@ -69,8 +69,8 @@ private:
 // This is the first processing step of every cloud: GroundEstimator::Update finds the floor, then FilterCloud
 // keeps only the points that stand up from that floor (legs, walls, boxes) and drops their height.
 
-// Settings of the floor fit and the point filter. The defaults are overwritten by the node's parameters
-// (lidar_region_params.yaml).
+// Settings of the floor fit and the point filter. The node sets them from its parameters (values in
+// region_lidar.cpp).
 struct FilterParams
 {
   double floorZ = -0.38;            // m, floor height in base_link when no plane was fitted yet

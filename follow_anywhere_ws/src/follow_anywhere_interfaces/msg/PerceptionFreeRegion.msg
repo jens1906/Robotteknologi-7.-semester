@@ -1,4 +1,4 @@
-# Convex obstacle-free region around the robot, from the lidar hit grid (region_nav's lidar_region_node):
+# Convex obstacle-free region around the robot, from the lidar hit grid (region_nav's region_lidar):
 # the intersection of up to Z half-planes, h_i(p) = normal_i . p - offset_i >= 0. Replaces the obstacle list for
 # navigation. Lines come from a rectangle grown in the occupied cells (seed), then IRIS iterations (separating lines,
 # max-area inscribed ellipse).

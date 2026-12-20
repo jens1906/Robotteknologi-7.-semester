@@ -76,7 +76,7 @@ struct FusedObstacle
   bool isLidarOnly = false;   // a cluster no camera person matched
 };
 
-// Settings of the fusion (same names in the yaml).
+// Settings of the fusion (parameter names the same; values in region_lidar.cpp).
 struct FusionParams
 {
   double matchGate = 0.5;

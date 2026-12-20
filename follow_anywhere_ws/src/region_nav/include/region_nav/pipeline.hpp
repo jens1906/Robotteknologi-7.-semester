@@ -1,6 +1,6 @@
 // The lidar part of one cloud, from raw points to the published clusters. No ROS.
 //
-// Copied from lidar_graph (lidar_graph_node and its bag evaluator run the same steps); lidar_region_node reads the
+// Copied from lidar_graph (lidar_graph_node and its bag evaluator run the same steps); region_lidar reads the
 // hit grid back (GetGrid) to build the free region (free_region.hpp):
 //   cloud gate -> floor fit + filter -> RollingBitGrid (memory) -> ObjectGraph (objects, walls) -> clusters
 // No tracking: every cluster is published as this cloud sees it, standing still (only perception gives velocities).

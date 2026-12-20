@@ -1,4 +1,4 @@
-// ROS helpers shared by lidar_region_node: message -> core types, robot pose history.
+// ROS helpers shared by region_lidar: message -> core types, robot pose history.
 #pragma once
 
 #include <cmath>

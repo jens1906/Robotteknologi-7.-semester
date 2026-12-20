@@ -6,7 +6,7 @@
 #   tools/sim/sim_eval.sh baseline warehouse 120
 #   tools/sim/sim_eval.sh region warehouse 120 0.35 0.70  # MPC footprint matching the sim's 0.35 m circle
 #   TAG=rect LIDAR_ARGS="-p regionMaxIterations:=0" tools/sim/sim_eval.sh region warehouse 120 0.35 0.70
-#                                                         # extra lidar_region parameters; TAG names the output files
+#                                                         # extra region_lidar parameters; TAG names the output files
 #
 # Result: WORK/out/MODE-WORLD.json (collisions, path, leader distance and visibility, regions that hold a visible wall),
 # WORK/out/MODE-WORLD-trace.json (regions over time) and the node logs. Picture of the region at time T:
@@ -46,10 +46,9 @@ cd /tmp
 ros2 launch /tools/lidar_sim_r.launch.py world:=$WORLD seed:=1 viewer:=false \
   lidar_graph:=$([ $MODE = baseline ] && echo true || echo false) > /out/$MODE-$TAG-sim.log 2>&1 &
 if [ $MODE = region ]; then
-  ros2 run region_nav lidar_region_node --ros-args --params-file \
-    /ws/install/region_nav/share/region_nav/config/lidar_region_params.yaml '"$lidar_args"' \
-    --log-level lidar_region:=debug > /out/$MODE-$TAG-lidar.log 2>&1 &
-  ros2 run region_nav follow_leader_region --ros-args -p robot_width:=$ROBOT_WIDTH > /out/$MODE-$TAG-mpc.log 2>&1 &
+  ros2 run region_nav region_lidar --ros-args '"$lidar_args"' \
+    --log-level region_lidar:=debug > /out/$MODE-$TAG-lidar.log 2>&1 &
+  ros2 run region_nav region_follower --ros-args -p robot_width:=$ROBOT_WIDTH > /out/$MODE-$TAG-mpc.log 2>&1 &
 else
   ros2 run better_nav follow_leader_cpp > /out/$MODE-$TAG-mpc.log 2>&1 &
 fi

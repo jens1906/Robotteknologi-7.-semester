@@ -55,7 +55,7 @@ struct MovingVelocity
   double sigma = NOT_A_NUMBER;
 };
 
-// Settings of the motion models (staticPositionNoise, cvAccelerationNoise, ... in the yaml).
+// Settings of the motion models (parameters staticPositionNoise, cvAccelerationNoise, ...).
 // Larger noise = the model allows faster changes, so it follows quick moves but jitters more.
 struct ImmParams
 {
@@ -164,7 +164,7 @@ private:
 //
 // In the pipeline: object graph (graph_clusters.hpp) -> ClusterTracker::Update -> FindPublishable -> fusion. One Update per cloud.
 
-// Settings of the tracker (same names in the yaml). The groups follow the steps described above.
+// Settings of the tracker (parameter names the same; values in region_lidar.cpp). The groups follow the steps above.
 struct TrackerParams
 {
   // association

@@ -1,5 +1,5 @@
-// Parameters of the lidar steps (pipeline.hpp), declared on a ROS node (copied from lidar_graph); the values come
-// from config/lidar_region_params.yaml.
+// Parameters of the lidar steps (pipeline.hpp), declared on a ROS node (copied from lidar_graph); their defaults are
+// the configuration in region_lidar.cpp.
 #pragma once
 
 #include <cstdint>
@@ -14,7 +14,7 @@
 namespace region_nav
 {
 
-// Declares a parameter with the current value as default and writes the value from the yaml back. Integers go
+// Declares a parameter with the current value as default and writes back the value it gets. Integers go
 // through int64 (the ROS parameter integer type).
 template<typename Value>
 void DeclareNodeParameter(rclcpp::Node & node, const std::string & name, Value & value)
@@ -26,7 +26,7 @@ void DeclareNodeParameter(rclcpp::Node & node, const std::string & name, Value &
   }
 }
 
-// A parameter the yaml gives as a [first, second] list. A list that is too short keeps the defaults.
+// A parameter given as a [first, second] list. A list that is too short keeps the defaults.
 inline void DeclareNodeParameter(rclcpp::Node & node, const std::string & name, double & first, double & second)
 {
   const auto values = node.declare_parameter(name, std::vector<double>{first, second});
@@ -37,13 +37,14 @@ inline void DeclareNodeParameter(rclcpp::Node & node, const std::string & name, 
 }
 
 // All parameters of the lidar steps; the view range, farRange etc. are completed by ObstaclePipeline.
-inline PipelineParams DeclarePipelineParameters(rclcpp::Node & node)
+// The values given are the defaults (region_lidar.cpp: MakePipelineConfig); a parameter set on the command line or in
+// a params file overrides them.
+inline PipelineParams DeclarePipelineParameters(rclcpp::Node & node, PipelineParams pipelineParams)
 {
-  PipelineParams pipelineParams;
   FilterParams & filterParams = pipelineParams.filter;
 
   // Cloud filter parameters
-  // The yaml gives the body box as [x, y] lists; a list that is too short keeps the default.
+  // The body box is given as [x, y] lists; a list that is too short keeps the default.
   DeclareNodeParameter(node, "floorZ", filterParams.floorZ);
   DeclareNodeParameter(node, "floorSearch", filterParams.floorSearch);
   DeclareNodeParameter(node, "floorFitRange", filterParams.floorFitRange);

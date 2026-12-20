@@ -38,7 +38,7 @@
 namespace region_nav
 {
 
-// Settings of the graph (same names in the yaml, except chunkSize = wallChunk).
+// Settings of the graph (parameter names the same, except chunkSize = wallChunk; values in region_lidar.cpp).
 struct GraphParams
 {
   double linkDistance = 0.15;      // m, cells this close are one object ...

@@ -70,19 +70,19 @@ target_link_libraries(region_nav_core PUBLIC Eigen3::Eigen)
 set_target_properties(region_nav_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Lidar node: perception's lidar part, fused with the camera, publishing the free region.
-add_executable(lidar_region_node src/lidar_region_node.cpp)
-target_link_libraries(lidar_region_node region_nav_core rclcpp::rclcpp
+add_executable(region_lidar src/region_lidar.cpp)
+target_link_libraries(region_lidar region_nav_core rclcpp::rclcpp
   ${sensor_msgs_TARGETS} ${nav_msgs_TARGETS} ${geometry_msgs_TARGETS}
   ${std_msgs_TARGETS} ${visualization_msgs_TARGETS} ${follow_anywhere_interfaces_TARGETS})
 
 # MPC: leader following inside the free region (OSQP on its own thread).
-add_executable(follow_leader_region src/follow_leader.cpp)
-target_link_libraries(follow_leader_region Eigen3::Eigen ${OSQP_TARGET} Threads::Threads rclcpp::rclcpp
+add_executable(region_follower src/region_follower.cpp)
+target_link_libraries(region_follower Eigen3::Eigen ${OSQP_TARGET} Threads::Threads rclcpp::rclcpp
   ${follow_anywhere_interfaces_TARGETS} ${unitree_api_TARGETS}
   ${geometry_msgs_TARGETS} ${nav_msgs_TARGETS} ${std_msgs_TARGETS})
 
-install(TARGETS lidar_region_node follow_leader_region DESTINATION lib/${PROJECT_NAME})
-install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+install(TARGETS region_lidar region_follower DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
