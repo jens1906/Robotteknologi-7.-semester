@@ -25,7 +25,7 @@ WATCHED_NODES = {
     'lidar': ('lidar_graph_node', ()),
     'navigation': ('follow_leader_cpp', ()),
     'search': ('leader_search_node', ()),
-    'camera_driver': ('realsense2_camera_node', ()),
+    'camera_driver': ('component_container_mt', ('__node:=camera_container',)),
     'bag_recorder': ('ros2', ('bag', 'record')),
 }
 
