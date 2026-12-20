@@ -15,6 +15,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   # perception
   "msg/PerceptionDebugFrame.msg"
   "msg/PerceptionDebugPerson.msg"
+  "msg/PerceptionFreeRegion.msg"
+  "msg/PerceptionHalfPlane.msg"
   "msg/PerceptionLeader.msg"
   "msg/PerceptionObstacle.msg"
   "msg/PerceptionObstacleArray.msg"
